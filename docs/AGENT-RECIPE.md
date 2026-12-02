@@ -24,9 +24,9 @@ Read `wiki/index.md`. Choose the runbook matching the requested outcome. Follow 
 | Running deployments | `deployments` | Queued and in-progress only, selected metadata, no logs; may be scope-limited by Coolify v4.6+ resource-scoped API tokens |
 | Deployment history | `deployments --uuid UUID [--limit N] [--skip M]` | Bounded newest-first window with totals; `--limit` 1-50, `--skip` 0-100000; subject to v4.6+ token scoping |
 | Single deployment | `deployments --deployment-uuid UUID` | One deployment; response UUID must match |
-| Vulnerabilities | `vulnerabilities [--application \| --database \| --service UUID] [--page N] [--per-page M]` | Read-only vulnerability scan metadata; parses both v4.7.x wrapped envelopes and v4.8.0-rc.1 plain arrays with `X-Total-Count` |
-| Server image scanning | `image-scanning --uuid SERVER_UUID` | Read-only server image-scanning settings and scan metadata (`--server` alias accepted); never triggers scans |
-| DNS inspection | `dns [--application \| --service UUID]` | Read-only Coolify `/dns/zones` or resource DNS metadata; single-writer boundary applies (`legends-cloudflare` owns DNS writes) |
+| Vulnerabilities | `vulnerabilities [--application \| --database \| --service UUID] [--page N] [--per-page M]` | Read-only vulnerability scan metadata; handles v4.7.x wrapped `resources` (full summary with nested `security` status/counts; global route ignores pagination) and scoped paginated `findings`, plus v4.8.0-rc.1 plain arrays with `X-Total-Count` |
+| Server image scanning | `image-scanning --uuid SERVER_UUID` | Read-only server Syft+Grype image-scanning settings (`is_image_scan_enabled`, `scanner_state`, memory/CPU/timeout limits) and scan metadata (`--server` alias accepted); never triggers scans |
+| DNS inspection | `dns [--application \| --service UUID]` | Read-only Coolify `/dns/zones` or resource DNS metadata (`default_address`, `public_addresses`, `hostnames`); single-writer boundary applies (`legends-cloudflare` owns DNS writes) |
 
 Machine-readable route metadata, required Coolify token abilities (`read` only; never `read:sensitive` or mutating scopes), and `$0` cost tags live in [routes.json](../routes.json).
 

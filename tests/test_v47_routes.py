@@ -284,6 +284,161 @@ class VulnerabilitiesCommand(unittest.TestCase):
             ["/databases/db-1/vulnerabilities", "/services/svc-1/vulnerabilities"],
         )
 
+    def test_v473_scoped_findings_envelope_application_and_database(self):
+        """BUG-1 regression: live Coolify v4.7.3 scoped vulnerabilities wrapped:findings schema."""
+        fake = FakeMetaClient(
+            {
+                "/applications/app-live-1/vulnerabilities": {
+                    "uuid": "app-live-1",
+                    "type": "application",
+                    "off_reason": "server",
+                    "security": None,
+                    "images": [],
+                    "findings": [],
+                    "pagination": {"page": 1, "per_page": 50, "total": 0},
+                    "internal_secret": "secret-sentinel",
+                },
+                "/databases/db-live-1/vulnerabilities": {
+                    "uuid": "db-live-1",
+                    "type": "database",
+                    "off_reason": None,
+                    "security": {
+                        "status": "vulnerable",
+                        "label": "Vulnerable",
+                        "action": "Upgrade base image.",
+                        "check_reason": None,
+                        "problem_count": 2,
+                        "exploited_count": 1,
+                        "any_exploited": True,
+                        "critical_count": 1,
+                        "high_count": 1,
+                        "medium_count": 0,
+                        "eol": False,
+                        "checked_at": "2026-12-02T12:00:00Z",
+                        "secret_note": "secret-sentinel",
+                    },
+                    "images": [{"name": "postgres:16"}],
+                    "findings": [
+                        {
+                            "id": "find-1",
+                            "cve": "CVE-2026-7777",
+                            "severity": "CRITICAL",
+                            "package": "libssl3",
+                            "installed_version": "3.0.10",
+                            "fixed_version": "3.0.15",
+                            "raw_log": "secret-sentinel",
+                        }
+                    ],
+                    "pagination": {"page": 1, "per_page": 1, "total": 2},
+                },
+            }
+        )
+        app_report = run(ns("vulnerabilities", application="app-live-1"), fake)
+        self.assertEqual(app_report["status"], "pass")
+        self.assertEqual(app_report["scope"], "application")
+        self.assertEqual(app_report["uuid"], "app-live-1")
+        self.assertEqual(app_report["envelope_format"], "wrapped:findings")
+        self.assertEqual(app_report["pagination_source"], "envelope")
+        self.assertEqual(app_report["total_count"], 0)
+        self.assertEqual(app_report["returned_count"], 0)
+        self.assertFalse(app_report["has_more"])
+        self.assertEqual(app_report["off_reason"], "server")
+        self.assertIsNone(app_report["security"])
+        self.assertEqual(app_report["images_count"], 0)
+        self.assertEqual(app_report["pagination"], {"page": 1, "per_page": 50, "total": 0})
+        self.assertEqual(app_report["vulnerabilities"], [])
+        self.assertNotIn("secret-sentinel", json.dumps(app_report))
+
+        db_report = run(ns("vulnerabilities", database="db-live-1", page=1, per_page=1), fake)
+        self.assertEqual(db_report["status"], "pass")
+        self.assertEqual(db_report["envelope_format"], "wrapped:findings")
+        self.assertEqual(db_report["total_count"], 2)
+        self.assertEqual(db_report["returned_count"], 1)
+        self.assertTrue(db_report["has_more"])
+        self.assertIsNone(db_report["off_reason"])
+        self.assertEqual(db_report["images_count"], 1)
+        self.assertEqual(db_report["security"]["status"], "vulnerable")
+        self.assertEqual(db_report["security"]["critical_count"], 1)
+        self.assertTrue(db_report["security"]["any_exploited"])
+        self.assertEqual(db_report["vulnerabilities"][0]["cve"], "CVE-2026-7777")
+        self.assertNotIn("secret-sentinel", json.dumps(db_report))
+
+    def test_v473_global_vulnerabilities_nested_security_metadata(self):
+        """BUG-2 regression: live Coolify v4.7.3 nested security object in /vulnerabilities."""
+        fake = FakeMetaClient(
+            {
+                "/vulnerabilities": {
+                    "resources": [
+                        {
+                            "uuid": "res-db-1",
+                            "name": "primary-db",
+                            "type": "database",
+                            "project_uuid": "proj-1",
+                            "environment_uuid": "env-1",
+                            "server_uuid": "srv-1",
+                            "images": {"update": 0, "total": 1},
+                            "security": {
+                                "status": "not_checked",
+                                "label": "Not checked",
+                                "action": "Image scanning is off for this server.",
+                                "check_reason": "server",
+                                "problem_count": 0,
+                                "exploited_count": 0,
+                                "any_exploited": False,
+                                "critical_count": 0,
+                                "high_count": 0,
+                                "medium_count": 0,
+                                "eol": None,
+                                "checked_at": None,
+                                "actions": [{"token": "secret-sentinel"}],
+                            },
+                        },
+                        {
+                            "uuid": "res-app-2",
+                            "name": "web-app",
+                            "type": "application",
+                            "images": {"update": 1, "total": 2},
+                            "security": {
+                                "status": "warning",
+                                "label": "High issues found",
+                                "action": "Rebuild image.",
+                                "check_reason": None,
+                                "problem_count": 4,
+                                "exploited_count": 1,
+                                "any_exploited": True,
+                                "critical_count": 1,
+                                "high_count": 2,
+                                "medium_count": 1,
+                                "eol": "2026-06-01",
+                                "checked_at": "2026-12-02T10:15:00Z",
+                            },
+                        },
+                    ]
+                }
+            }
+        )
+        report = run(ns("vulnerabilities"), fake)
+        self.assertEqual(report["status"], "pass")
+        self.assertEqual(report["envelope_format"], "wrapped:resources")
+        self.assertEqual(report["returned_count"], 2)
+        first, second = report["vulnerabilities"]
+        self.assertEqual(first["resource_uuid"], "res-db-1")
+        self.assertEqual(first["status"], "not_checked")
+        self.assertIsNone(first["scanned_at"])
+        self.assertEqual(first["security"]["label"], "Not checked")
+        self.assertEqual(first["security"]["action"], "Image scanning is off for this server.")
+        self.assertEqual(first["security"]["check_reason"], "server")
+        self.assertFalse(first["security"]["any_exploited"])
+        self.assertEqual(first["counts"], {"critical": 0, "high": 0, "medium": 0, "exploited": 0, "total": 0})
+        self.assertEqual(first["images"], {"total": 1, "update": 0})
+
+        self.assertEqual(second["status"], "warning")
+        self.assertEqual(second["scanned_at"], "2026-12-02T10:15:00Z")
+        self.assertEqual(second["security"]["eol"], "2026-06-01")
+        self.assertTrue(second["security"]["any_exploited"])
+        self.assertEqual(second["counts"], {"critical": 1, "high": 2, "medium": 1, "exploited": 1, "total": 4})
+        self.assertNotIn("secret-sentinel", json.dumps(report))
+
     def test_vulnerability_missing_identifier_fails(self):
         with self.assertRaises(CoolifyError):
             vulnerability_summary({"severity": "HIGH"})
@@ -337,6 +492,59 @@ class ImageScanningCommand(unittest.TestCase):
         self.assertEqual(arr["total_count"], 5)
         self.assertTrue(arr["has_more"])
         self.assertEqual(arr["scans"][0]["image"], "app:1")
+
+    def test_v473_syft_grype_image_scanning_schema(self):
+        """BUG-3 regression: live Coolify v4.7.3 Syft+Grype image-scanning payload."""
+        live_disabled = {
+            "is_image_scan_enabled": False,
+            "image_scan_memory_mb": 1024,
+            "image_scan_syft_timeout": 600,
+            "image_scan_grype_timeout": 600,
+            "image_scan_cpus": 1,
+            "scanner_state": None,
+            "scanner_failed_step": None,
+            "scanner_built_at": None,
+            "scanner_disk_used_bytes": None,
+            "registry_token": "secret-sentinel",
+        }
+        fake = FakeMetaClient({"/servers/srv-live/image-scanning": live_disabled})
+        report = run(ns("image-scanning", uuid="srv-live"), fake)
+        self.assertEqual(report["status"], "pass")
+        scan = report["image_scanning"]
+        self.assertEqual(scan["envelope_format"], "object")
+        self.assertFalse(scan["enabled"])
+        self.assertIsNone(scan["status"])
+        self.assertEqual(scan["image_scan_memory_mb"], 1024)
+        self.assertEqual(scan["image_scan_cpus"], 1)
+        self.assertEqual(scan["image_scan_syft_timeout"], 600)
+        self.assertEqual(scan["image_scan_grype_timeout"], 600)
+        self.assertIsNone(scan["scanner_state"])
+        self.assertIsNone(scan["scanner_failed_step"])
+        self.assertIsNone(scan["scanner_built_at"])
+        self.assertIsNone(scan["scanner_disk_used_bytes"])
+        self.assertNotIn("secret-sentinel", json.dumps(report))
+
+        live_enabled = image_scanning_summary(
+            {
+                "is_image_scan_enabled": True,
+                "image_scan_memory_mb": 2048,
+                "image_scan_syft_timeout": 900,
+                "image_scan_grype_timeout": 900,
+                "image_scan_cpus": 1.5,
+                "scanner_state": "ready",
+                "scanner_failed_step": None,
+                "scanner_built_at": "2026-12-01T08:00:00Z",
+                "scanner_disk_used_bytes": 524288000,
+                "ssh_private_key": "secret-sentinel",
+            }
+        )
+        self.assertTrue(live_enabled["enabled"])
+        self.assertEqual(live_enabled["status"], "ready")
+        self.assertEqual(live_enabled["scanner_state"], "ready")
+        self.assertEqual(live_enabled["image_scan_cpus"], 1.5)
+        self.assertEqual(live_enabled["scanner_built_at"], "2026-12-01T08:00:00Z")
+        self.assertEqual(live_enabled["scanner_disk_used_bytes"], 524288000)
+        self.assertNotIn("secret-sentinel", json.dumps(live_enabled))
 
     def test_unexpected_image_scanning_shape_fails(self):
         for bad in ({}, {"message": "not found"}, None, "ok", {"data": "bad"}):
@@ -417,6 +625,72 @@ class DnsCommand(unittest.TestCase):
         self.assertEqual(svc_report["envelope_format"], "wrapped:records")
         self.assertEqual(svc_report["dns"][0]["ttl"], 300)
 
+    def test_v473_dns_hostnames_envelope_application_and_service(self):
+        """BUG-4 regression: live Coolify v4.7.3 /applications/{uuid}/dns hostnames schema."""
+        fake = FakeMetaClient(
+            {
+                "/applications/app-live/dns": {
+                    "default_address": "198.51.100.10",
+                    "public_addresses": ["198.51.100.10", "198.51.100.11"],
+                    "hostnames": [
+                        {
+                            "hostname": "app.example.com",
+                            "providers": [],
+                            "records": [],
+                        }
+                    ],
+                    "provider_api_token": "secret-sentinel",
+                },
+                "/services/svc-live/dns": {
+                    "default_address": "198.51.100.20",
+                    "public_addresses": ["198.51.100.20"],
+                    "hostnames": [
+                        {
+                            "hostname": "svc.example.com",
+                            "providers": [
+                                {"id": "p1", "name": "cf-main", "provider": "cloudflare", "api_token": "secret-sentinel"}
+                            ],
+                            "records": [
+                                {
+                                    "id": "r1",
+                                    "name": "svc.example.com",
+                                    "type": "A",
+                                    "target": "198.51.100.20",
+                                    "proxied": True,
+                                    "ttl": 300,
+                                    "auth_key": "secret-sentinel",
+                                }
+                            ],
+                        }
+                    ],
+                },
+            }
+        )
+        app_report = run(ns("dns", application="app-live"), fake)
+        self.assertEqual(app_report["status"], "pass")
+        self.assertEqual(app_report["scope"], "application")
+        self.assertEqual(app_report["uuid"], "app-live")
+        self.assertEqual(app_report["envelope_format"], "wrapped:hostnames")
+        self.assertEqual(app_report["default_address"], "198.51.100.10")
+        self.assertEqual(app_report["public_addresses"], ["198.51.100.10", "198.51.100.11"])
+        self.assertEqual(app_report["returned_count"], 1)
+        self.assertEqual(app_report["dns"][0]["name"], "app.example.com")
+        self.assertEqual(app_report["dns"][0]["providers"], [])
+        self.assertEqual(app_report["dns"][0]["records"], [])
+        self.assertNotIn("secret-sentinel", json.dumps(app_report))
+
+        svc_report = run(ns("dns", service="svc-live"), fake)
+        self.assertEqual(svc_report["status"], "pass")
+        self.assertEqual(svc_report["envelope_format"], "wrapped:hostnames")
+        self.assertEqual(svc_report["dns"][0]["name"], "svc.example.com")
+        self.assertEqual(
+            svc_report["dns"][0]["providers"],
+            [{"id": "p1", "name": "cf-main", "provider": "cloudflare"}],
+        )
+        self.assertEqual(svc_report["dns"][0]["records"][0]["target"], "198.51.100.20")
+        self.assertTrue(svc_report["dns"][0]["records"][0]["proxied"])
+        self.assertNotIn("secret-sentinel", json.dumps(svc_report))
+
     def test_dns_missing_identifier_fails(self):
         with self.assertRaises(CoolifyError):
             dns_summary({"status": "active"})
@@ -476,6 +750,17 @@ class RoutesCatalogAndPackIntegrity(unittest.TestCase):
             rel = endpoint.removeprefix("/api/v1") if endpoint.startswith("/api/v1") else endpoint.removeprefix("/api")
             sample = rel.replace("{uuid}", "demo-uuid")
             self.assertTrue(allowed_path(sample), f"routes.json endpoint not in allowlist: {endpoint} -> {sample}")
+
+        by_cmd = {entry["command"]: entry for entry in data["routes"]}
+        self.assertIn("pagination_notes", by_cmd["vulnerabilities"])
+        for scoped_vuln in (
+            "vulnerabilities --application <uuid>",
+            "vulnerabilities --database <uuid>",
+            "vulnerabilities --service <uuid>",
+        ):
+            self.assertIn("wrapped:findings", by_cmd[scoped_vuln]["response_formats"])
+        for scoped_dns in ("dns --application <uuid>", "dns --service <uuid>"):
+            self.assertIn("wrapped:hostnames", by_cmd[scoped_dns]["response_formats"])
 
     def test_knowledge_pack_checkout_resolves_and_matches_version(self):
         found = resources.resolve()

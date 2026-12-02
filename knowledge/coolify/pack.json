@@ -43,7 +43,7 @@
     },
     {
       "path": "log.md",
-      "sha256": "4024aadc682a9225c7b094bde581f9df5173c99fe3d2db9e56a8c3791ee7f14d"
+      "sha256": "ccbffecb788b0e469f7d866aa210df9e58ee5a8b57c0e17129e3d0614f3f0f9b"
     },
     {
       "path": "migration-and-single-writer.md",
@@ -55,7 +55,7 @@
     },
     {
       "path": "paas-lifecycle-and-versions.md",
-      "sha256": "ca8ec11fa84a994d4c046228d67990be57442ddbfd4aeaa218fb4d0a41ef1d72"
+      "sha256": "b21bedbf0ab6839c409b904e64204ad641e114bd068477c17d529212f5e08256"
     },
     {
       "path": "public-private-boundaries.md",

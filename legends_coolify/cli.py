@@ -14,6 +14,7 @@ from .client import (
     backup_summary,
     deployment_summary,
     deployment_window,
+    dns_envelope_meta,
     dns_summary,
     env_summary,
     extract_collection,
@@ -22,6 +23,7 @@ from .client import (
     records,
     scrub_token,
     summary,
+    vulnerability_envelope_meta,
     vulnerability_summary,
 )
 from .resources import resolve as resolve_resources, status as resources_status
@@ -240,7 +242,7 @@ def run(args, client=None):
         col = extract_collection(
             payload,
             headers=headers,
-            wrapper_keys=("data", "resources", "vulnerabilities", "items"),
+            wrapper_keys=("data", "resources", "vulnerabilities", "findings", "items"),
         )
         items = [vulnerability_summary(entry) for entry in col["items"]]
         out = {
@@ -252,9 +254,10 @@ def run(args, client=None):
             "total_count": col["total_count"],
             "returned_count": len(items),
             "has_more": col["has_more"],
+            **vulnerability_envelope_meta(payload),
             "vulnerabilities": items,
             "scope_note": "Results may be scope-limited by Coolify v4.6+ resource-scoped API tokens.",
-            "note": "Recorded vulnerability scan metadata only; handles both v4.7.x wrapped envelopes and v4.8.0-rc.1 plain arrays with X-Total-Count.",
+            "note": "Recorded vulnerability scan metadata only; handles both v4.7.x wrapped envelopes (resources/findings) and v4.8.0-rc.1 plain arrays with X-Total-Count.",
         }
         if target_uuid is not None:
             out["uuid"] = target_uuid
@@ -286,7 +289,7 @@ def run(args, client=None):
             scope = "zones"
             path = "/dns/zones"
         payload, headers = _client_get_with_meta(client, path)
-        dns_wrapper_keys = ("data", "zones", "records", "domains", "resources", "items")
+        dns_wrapper_keys = ("data", "zones", "records", "domains", "hostnames", "resources", "items")
         if isinstance(payload, dict) and not any(k in payload for k in dns_wrapper_keys):
             items = [dns_summary(payload)]
             envelope_format = "object"
@@ -309,6 +312,7 @@ def run(args, client=None):
             "total_count": total_count,
             "returned_count": len(items),
             "has_more": has_more,
+            **dns_envelope_meta(payload),
             "dns": items,
             "single_writer_boundary": "Coolify /dns routes are read-only here; legends-cloudflare owns Cloudflare DNS writes.",
             "note": "Read-only DNS zone or resource routing metadata from Coolify. Coolify /dns routes are read-only here; legends-cloudflare owns DNS writes.",
@@ -458,9 +462,9 @@ def main(argv=None):
             vtargets.add_argument("--database", help="Database UUID for scoped vulnerability inspection.")
             vtargets.add_argument("--service", help="Service UUID for scoped vulnerability inspection.")
             cmd.add_argument("--page", type=bounded_int("page", 1, 10000), default=None,
-                             help="Optional 1-based page number (Coolify v4.8+ pagination).")
+                             help="Optional 1-based page number (paginates scoped findings in v4.7.x and arrays in v4.8+; ignored by global /vulnerabilities in v4.7.x).")
             cmd.add_argument("--per-page", dest="per_page", type=bounded_int("per_page", 1, 100), default=None,
-                             help="Optional items per page, 1-100 (Coolify v4.8+ pagination).")
+                             help="Optional items per page, 1-100 (paginates scoped findings in v4.7.x and arrays in v4.8+; ignored by global /vulnerabilities in v4.7.x).")
         if command == "dns":
             dtargets = cmd.add_mutually_exclusive_group()
             dtargets.add_argument("--application", help="Application UUID for read-only application DNS inspection.")

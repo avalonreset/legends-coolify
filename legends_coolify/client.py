@@ -1,6 +1,7 @@
 """Fixed-endpoint GET client. No raw URL, mutation, redirect or secret-output lane."""
 import ipaddress
 import json
+import math
 import os
 import re
 import socket
@@ -345,7 +346,22 @@ def _nonneg_int(value):
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
-def extract_collection(value, *, headers=None, wrapper_keys=("data", "resources", "vulnerabilities", "zones", "records", "items")):
+def _nonneg_number(value):
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int) and value >= 0:
+        return value
+    if isinstance(value, float) and math.isfinite(value) and value >= 0:
+        return value
+    return None
+
+
+def extract_collection(
+    value,
+    *,
+    headers=None,
+    wrapper_keys=("data", "resources", "vulnerabilities", "findings", "zones", "records", "hostnames", "items"),
+):
     """Parse both v4.7.x wrapped envelopes and v4.8.0-rc.1 plain arrays with X-Total-Count."""
     header_total = _header_total_count(headers)
     if isinstance(value, list):
@@ -523,8 +539,18 @@ def _severity_counts(mapping):
     if not isinstance(mapping, dict):
         return None
     out = {}
-    for key in ("critical", "high", "medium", "low", "unknown", "total"):
+    for key, alt_key in (
+        ("critical", "critical_count"),
+        ("high", "high_count"),
+        ("medium", "medium_count"),
+        ("low", "low_count"),
+        ("unknown", "unknown_count"),
+        ("exploited", "exploited_count"),
+        ("total", "problem_count"),
+    ):
         parsed = _nonneg_int(mapping.get(key))
+        if parsed is None:
+            parsed = _nonneg_int(mapping.get(alt_key))
         if parsed is not None:
             out[key] = parsed
     if "total" not in out:
@@ -534,10 +560,65 @@ def _severity_counts(mapping):
     return out or None
 
 
+def _security_summary(security):
+    if not isinstance(security, dict):
+        return None
+    eol = security.get("eol")
+    return {
+        "status": safe_text(security.get("status")),
+        "label": safe_text(security.get("label")),
+        "action": safe_text(security.get("action")),
+        "check_reason": safe_text(security.get("check_reason")),
+        "checked_at": safe_text(security.get("checked_at")),
+        "problem_count": _nonneg_int(security.get("problem_count")),
+        "exploited_count": _nonneg_int(security.get("exploited_count")),
+        "any_exploited": (
+            security.get("any_exploited")
+            if isinstance(security.get("any_exploited"), bool)
+            else None
+        ),
+        "critical_count": _nonneg_int(security.get("critical_count")),
+        "high_count": _nonneg_int(security.get("high_count")),
+        "medium_count": _nonneg_int(security.get("medium_count")),
+        "eol": eol if isinstance(eol, (bool, str)) else None,
+    }
+
+
+def vulnerability_envelope_meta(payload):
+    """Extract whitelisted Coolify v4.7.x scoped vulnerability envelope metadata."""
+    if not isinstance(payload, dict):
+        return {}
+    meta = {}
+    if "off_reason" in payload:
+        meta["off_reason"] = safe_text(payload.get("off_reason"))
+    if "security" in payload:
+        meta["security"] = _security_summary(payload.get("security"))
+    raw_images = payload.get("images")
+    if isinstance(raw_images, list):
+        meta["images_count"] = len(raw_images)
+    elif isinstance(raw_images, dict):
+        total_images = _nonneg_int(raw_images.get("total"))
+        if total_images is not None:
+            meta["images_count"] = total_images
+    raw_pag = payload.get("pagination")
+    if isinstance(raw_pag, dict):
+        pag = {}
+        for key in ("page", "per_page", "total", "current_page", "last_page", "total_pages"):
+            parsed = _nonneg_int(raw_pag.get(key))
+            if parsed is not None:
+                pag[key] = parsed
+        if isinstance(raw_pag.get("has_more"), bool):
+            pag["has_more"] = raw_pag["has_more"]
+        if pag:
+            meta["pagination"] = pag
+    return meta
+
+
 def vulnerability_summary(item):
     # Whitelist only; never emit secrets, env values, tokens, or raw scanner logs.
     if not isinstance(item, dict):
         raise CoolifyError("Unexpected vulnerability response.")
+    sec = item.get("security") if isinstance(item.get("security"), dict) else None
     item_id = _safe_id(item.get("uuid")) or _safe_id(item.get("id"))
     cve = (
         safe_text(item.get("cve"))
@@ -551,14 +632,34 @@ def vulnerability_summary(item):
     )
     resource_uuid = safe_text(item.get("resource_uuid"))
     if resource_uuid is None and any(
-        k in item for k in ("resource_type", "type", "vulnerabilities", "critical", "high", "vulnerability_count")
+        k in item
+        for k in (
+            "resource_type",
+            "type",
+            "vulnerabilities",
+            "critical",
+            "high",
+            "vulnerability_count",
+            "security",
+        )
     ):
         resource_uuid = safe_text(item.get("uuid"))
     resource_name = safe_text(item.get("resource_name")) or safe_text(item.get("name"))
     image = safe_text(item.get("image"))
     if not any((item_id, cve, package, resource_uuid, resource_name, image)):
         raise CoolifyError("Unexpected vulnerability response; item identifier is missing.")
-    counts = _severity_counts(item.get("summary") if isinstance(item.get("summary"), dict) else item)
+    counts = (
+        _severity_counts(item.get("summary"))
+        or _severity_counts(sec)
+        or _severity_counts(item)
+    )
+    status = safe_text(item.get("status")) or (safe_text(sec.get("status")) if sec else None)
+    scanned_at = (
+        safe_text(item.get("scanned_at"))
+        or safe_text(item.get("last_scan_at"))
+        or safe_text(item.get("updated_at"))
+        or (safe_text(sec.get("checked_at")) if sec else None)
+    )
     result = {
         "id": item_id,
         "cve": cve,
@@ -566,19 +667,26 @@ def vulnerability_summary(item):
         "package": package,
         "installed_version": safe_text(item.get("installed_version")),
         "fixed_version": safe_text(item.get("fixed_version")),
-        "status": safe_text(item.get("status")),
+        "status": status,
         "resource_uuid": resource_uuid,
         "resource_name": resource_name,
         "resource_type": safe_text(item.get("resource_type")) or safe_text(item.get("type")),
         "image": image,
-        "scanned_at": (
-            safe_text(item.get("scanned_at"))
-            or safe_text(item.get("last_scan_at"))
-            or safe_text(item.get("updated_at"))
-        ),
+        "scanned_at": scanned_at,
     }
     if counts is not None:
         result["counts"] = counts
+    if sec is not None:
+        result["security"] = _security_summary(sec)
+    raw_images = item.get("images")
+    if isinstance(raw_images, dict):
+        img_meta = {}
+        for key in ("total", "update"):
+            parsed = _nonneg_int(raw_images.get(key))
+            if parsed is not None:
+                img_meta[key] = parsed
+        if img_meta:
+            result["images"] = img_meta
     return result
 
 
@@ -608,7 +716,16 @@ def _scan_item_summary(item):
 
 _SCAN_CONFIG_KEYS = {
     "enabled",
+    "is_image_scan_enabled",
     "is_image_scanning_enabled",
+    "image_scan_memory_mb",
+    "image_scan_syft_timeout",
+    "image_scan_grype_timeout",
+    "image_scan_cpus",
+    "scanner_state",
+    "scanner_failed_step",
+    "scanner_built_at",
+    "scanner_disk_used_bytes",
     "scanner",
     "tool",
     "status",
@@ -684,10 +801,12 @@ def image_scanning_summary(value, *, headers=None):
                 "scans": [_scan_item_summary(entry) for entry in col["items"]],
             }
         raise CoolifyError("Unexpected image scanning response.")
-    enabled = obj.get("enabled")
-    if not isinstance(enabled, bool):
-        alt_enabled = obj.get("is_image_scanning_enabled")
-        enabled = alt_enabled if isinstance(alt_enabled, bool) else None
+    enabled = None
+    for key in ("enabled", "is_image_scan_enabled", "is_image_scanning_enabled"):
+        val = obj.get(key)
+        if isinstance(val, bool):
+            enabled = val
+            break
     raw_scans = obj.get("scans") if isinstance(obj.get("scans"), list) else (
         obj.get("images") if isinstance(obj.get("images"), list) else []
     )
@@ -697,13 +816,13 @@ def image_scanning_summary(value, *, headers=None):
         if isinstance(obj.get("summary"), dict)
         else (obj.get("counts") if isinstance(obj.get("counts"), dict) else obj)
     )
-    return {
+    result = {
         "envelope_format": envelope_format,
         "total_count": _header_total_count(headers),
         "has_more": False,
         "enabled": enabled,
         "scanner": safe_text(obj.get("scanner")) or safe_text(obj.get("tool")),
-        "status": safe_text(obj.get("status")),
+        "status": safe_text(obj.get("status")) or safe_text(obj.get("scanner_state")),
         "schedule": (
             safe_text(obj.get("schedule"))
             or safe_text(obj.get("cron"))
@@ -713,15 +832,81 @@ def image_scanning_summary(value, *, headers=None):
         "counts": counts,
         "scans": scans,
     }
+    for key in (
+        "image_scan_memory_mb",
+        "image_scan_syft_timeout",
+        "image_scan_grype_timeout",
+        "scanner_disk_used_bytes",
+    ):
+        if key in obj:
+            result[key] = _nonneg_int(obj.get(key))
+    if "image_scan_cpus" in obj:
+        result["image_scan_cpus"] = _nonneg_number(obj.get("image_scan_cpus"))
+    for key in ("scanner_state", "scanner_failed_step", "scanner_built_at"):
+        if key in obj:
+            result[key] = safe_text(obj.get(key))
+    return result
+
+
+def _dns_provider_summary(entry):
+    if isinstance(entry, str):
+        return entry
+    if isinstance(entry, dict):
+        out = {}
+        entry_id = _safe_id(entry.get("uuid")) or _safe_id(entry.get("id"))
+        if entry_id is not None:
+            out["id"] = entry_id
+        for key in ("name", "provider", "type", "status", "zone"):
+            text = safe_text(entry.get(key))
+            if text is not None:
+                out[key] = text
+        return out or None
+    return None
+
+
+def _dns_record_summary(entry):
+    if not isinstance(entry, dict):
+        return None
+    ttl = entry.get("ttl")
+    return {
+        "id": _safe_id(entry.get("uuid")) or _safe_id(entry.get("id")),
+        "name": (
+            safe_text(entry.get("name"))
+            or safe_text(entry.get("hostname"))
+            or safe_text(entry.get("zone"))
+            or safe_text(entry.get("domain"))
+            or safe_text(entry.get("fqdn"))
+        ),
+        "type": safe_text(entry.get("type")) or safe_text(entry.get("record_type")),
+        "provider": safe_text(entry.get("provider")),
+        "status": safe_text(entry.get("status")),
+        "target": safe_text(entry.get("target")) or safe_text(entry.get("content")),
+        "proxied": entry.get("proxied") if isinstance(entry.get("proxied"), bool) else None,
+        "ttl": ttl if isinstance(ttl, int) and not isinstance(ttl, bool) else None,
+    }
+
+
+def dns_envelope_meta(payload):
+    """Extract whitelisted Coolify v4.7.x resource DNS address metadata."""
+    if not isinstance(payload, dict):
+        return {}
+    meta = {}
+    if "default_address" in payload:
+        meta["default_address"] = safe_text(payload.get("default_address"))
+    raw_addrs = payload.get("public_addresses")
+    if isinstance(raw_addrs, list):
+        meta["public_addresses"] = [addr for addr in raw_addrs if isinstance(addr, str)]
+    return meta
 
 
 def dns_summary(item):
-    # Whitelist DNS zone/record metadata only; never emit API tokens or provider secrets.
+    # Whitelist DNS zone/record/hostname metadata only; never emit API tokens or provider secrets.
     if not isinstance(item, dict):
         raise CoolifyError("Unexpected DNS response.")
     item_id = _safe_id(item.get("uuid")) or _safe_id(item.get("id"))
     name = (
         safe_text(item.get("name"))
+        or safe_text(item.get("hostname"))
         or safe_text(item.get("zone"))
         or safe_text(item.get("domain"))
         or safe_text(item.get("fqdn"))
@@ -729,7 +914,7 @@ def dns_summary(item):
     if not any((item_id, name)):
         raise CoolifyError("Unexpected DNS response; zone or record identifier is missing.")
     ttl = item.get("ttl")
-    return {
+    out = {
         "id": item_id,
         "name": name,
         "type": safe_text(item.get("type")) or safe_text(item.get("record_type")),
@@ -739,6 +924,21 @@ def dns_summary(item):
         "proxied": item.get("proxied") if isinstance(item.get("proxied"), bool) else None,
         "ttl": ttl if isinstance(ttl, int) and not isinstance(ttl, bool) else None,
     }
+    if isinstance(item.get("providers"), list):
+        providers = []
+        for entry in item["providers"]:
+            cleaned = _dns_provider_summary(entry)
+            if cleaned is not None:
+                providers.append(cleaned)
+        out["providers"] = providers
+    if isinstance(item.get("records"), list):
+        recs = []
+        for entry in item["records"]:
+            cleaned = _dns_record_summary(entry)
+            if cleaned is not None:
+                recs.append(cleaned)
+        out["records"] = recs
+    return out
 
 
 def scrub_token(value, token):

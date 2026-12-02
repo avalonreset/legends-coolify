@@ -228,11 +228,12 @@
         "per_page"
       ],
       "response_formats": [
-        "wrapped:data",
         "wrapped:resources",
+        "wrapped:data",
         "array+X-Total-Count"
       ],
-      "description": "Team-visible vulnerability scan summaries; parses both v4.7.x wrapped envelopes and v4.8.0-rc.1 plain arrays with X-Total-Count."
+      "pagination_notes": "Coolify v4.7.x returns the full team-visible resources summary array (with nested security status and counts) and ignores page/per_page on global /vulnerabilities, while scoped endpoints paginate findings. Coolify v4.8.0-rc.1 switches to plain arrays with X-Total-Count.",
+      "description": "Team-visible vulnerability scan summaries; parses both v4.7.x wrapped resources envelopes (with nested security metadata) and v4.8.0-rc.1 plain arrays with X-Total-Count."
     },
     {
       "command": "vulnerabilities --application <uuid>",
@@ -249,11 +250,12 @@
         "per_page"
       ],
       "response_formats": [
+        "wrapped:findings",
         "wrapped:data",
         "wrapped:resources",
         "array+X-Total-Count"
       ],
-      "description": "Application-scoped vulnerability scan summaries."
+      "description": "Application-scoped vulnerability findings and scan metadata (paginates findings in v4.7.x with off_reason, security, images count, and pagination; plain arrays with X-Total-Count in v4.8.0-rc.1)."
     },
     {
       "command": "vulnerabilities --database <uuid>",
@@ -270,11 +272,12 @@
         "per_page"
       ],
       "response_formats": [
+        "wrapped:findings",
         "wrapped:data",
         "wrapped:resources",
         "array+X-Total-Count"
       ],
-      "description": "Database-scoped vulnerability scan summaries."
+      "description": "Database-scoped vulnerability findings and scan metadata (paginates findings in v4.7.x with off_reason, security, images count, and pagination; plain arrays with X-Total-Count in v4.8.0-rc.1)."
     },
     {
       "command": "vulnerabilities --service <uuid>",
@@ -291,11 +294,12 @@
         "per_page"
       ],
       "response_formats": [
+        "wrapped:findings",
         "wrapped:data",
         "wrapped:resources",
         "array+X-Total-Count"
       ],
-      "description": "Service-scoped vulnerability scan summaries."
+      "description": "Service-scoped vulnerability findings and scan metadata (paginates findings in v4.7.x with off_reason, security, images count, and pagination; plain arrays with X-Total-Count in v4.8.0-rc.1)."
     },
     {
       "command": "image-scanning --uuid <server-uuid>",
@@ -311,7 +315,7 @@
         "wrapped:data",
         "array+X-Total-Count"
       ],
-      "description": "Read-only server image-scanning configuration and scan metadata (--server alias also accepted)."
+      "description": "Read-only server Syft+Grype image-scanning configuration (is_image_scan_enabled, scanner_state, memory/CPU/timeout limits) and scan metadata (--server alias also accepted)."
     },
     {
       "command": "dns",
@@ -341,13 +345,14 @@
       "cost_tag": "$0",
       "cost_usd": 0,
       "response_formats": [
+        "wrapped:hostnames",
         "object",
         "wrapped:data",
         "wrapped:records",
         "array+X-Total-Count"
       ],
       "single_writer_boundary": "Coolify /applications/{uuid}/dns is read-only here; legends-cloudflare owns Cloudflare DNS writes.",
-      "description": "Read-only application DNS status and routing metadata."
+      "description": "Read-only application DNS status and routing metadata (default_address, public_addresses, and hostnames entries with providers/records)."
     },
     {
       "command": "dns --service <uuid>",
@@ -359,13 +364,14 @@
       "cost_tag": "$0",
       "cost_usd": 0,
       "response_formats": [
+        "wrapped:hostnames",
         "object",
         "wrapped:data",
         "wrapped:records",
         "array+X-Total-Count"
       ],
       "single_writer_boundary": "Coolify /services/{uuid}/dns is read-only here; legends-cloudflare owns Cloudflare DNS writes.",
-      "description": "Read-only service DNS status and routing metadata."
+      "description": "Read-only service DNS status and routing metadata (default_address, public_addresses, and hostnames entries with providers/records)."
     }
   ]
 }
