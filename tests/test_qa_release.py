@@ -78,11 +78,15 @@ class TransportEdges(unittest.TestCase):
         client = Client("https://example.org", "test-token")
         with patch.object(client._opener, "open") as network:
             network.return_value.__enter__.return_value.read.return_value = nested
-            with self.assertRaises(CoolifyError):
-                client.get("/applications")
-            # /health falls back to text on ValueError/RecursionError rather than crashing.
-            health = client.get("/health")
-            self.assertIsInstance(health, str)
+            with patch(
+                "legends_coolify.client.json.loads",
+                side_effect=RecursionError("maximum recursion depth exceeded"),
+            ):
+                with self.assertRaises(CoolifyError):
+                    client.get("/applications")
+                # /health falls back to text on ValueError/RecursionError rather than crashing.
+                health = client.get("/health")
+                self.assertIsInstance(health, str)
 
         err_buf = StringIO()
         fake_opener = MagicMock()
@@ -91,7 +95,10 @@ class TransportEdges(unittest.TestCase):
         with patch.dict(
             os.environ,
             {"COOLIFY_BASE_URL": "https://example.org", "COOLIFY_API_TOKEN": "test-token"},
-        ), patch("legends_coolify.client.build_opener", return_value=fake_opener):
+        ), patch("legends_coolify.client.build_opener", return_value=fake_opener), patch(
+            "legends_coolify.client.json.loads",
+            side_effect=RecursionError("maximum recursion depth exceeded"),
+        ):
             with redirect_stderr(err_buf):
                 code = main(["env", "--uuid", "demo-app"])
         self.assertEqual(code, 1)
