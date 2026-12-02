@@ -2,12 +2,12 @@
   "schema": "legends.knowledge-pack/v1",
   "id": "coolify",
   "module": "legends-coolify",
-  "version": "0.2.5",
+  "version": "0.3.0",
   "entrypoint": "index.md",
   "files": [
     {
       "path": "api-and-permissions.md",
-      "sha256": "898fc8d304974100e538c2eb1436e749421fe2f03922afdf22ad8a79c56f3e92"
+      "sha256": "52d762931300cb750189737f582959d7a7475f66753b18a2e979ed83409403a9"
     },
     {
       "path": "backups-and-restore.md",
@@ -15,19 +15,19 @@
     },
     {
       "path": "coolify-hetzner-boundary.md",
-      "sha256": "b0a87a6d669332102b6c810895f104a89441e221383b6e42478cba7e62f54dfc"
+      "sha256": "e7b2433a74073a8404a0e169a87bc331d141364e46623f9f72027ada93fdda59"
     },
     {
       "path": "deployment-and-rollback.md",
-      "sha256": "fb2e6f73a969891dfdafc1bf10e17c0c81d94d8b4af7943c7894334f0cb4bd21"
+      "sha256": "e6e843e3834e24d04d332d1335b03d2987f008f78c59901047003cd9e876a03d"
     },
     {
       "path": "environment-tls-cors.md",
-      "sha256": "c1a9960d1235c079730d37801957988d6887b0d2e6c148df0fe18e565771381a"
+      "sha256": "4b06ae8fd3f203f97d0a4ce197797545dfc4764925ec13423787977c89875390"
     },
     {
       "path": "hot.md",
-      "sha256": "0c11e95de334adff04eba99fa5df478158799673ec24f36fe941985f3d8cc6c9"
+      "sha256": "1c47a781cb7c3378d437b7293aacd41585ef8c63b7bfbaa9009b9febd038cb70"
     },
     {
       "path": "index.md",
@@ -43,7 +43,7 @@
     },
     {
       "path": "log.md",
-      "sha256": "28c0ae2924fc6245de415143813d5c5423c69ce59edd220652d7a1c0d6af874d"
+      "sha256": "4024aadc682a9225c7b094bde581f9df5173c99fe3d2db9e56a8c3791ee7f14d"
     },
     {
       "path": "migration-and-single-writer.md",
@@ -55,7 +55,7 @@
     },
     {
       "path": "paas-lifecycle-and-versions.md",
-      "sha256": "2427702cc9b7f93eb54ea0c1c8a9b6cc10638df7775afe7023213d0b9acedf86"
+      "sha256": "ca8ec11fa84a994d4c046228d67990be57442ddbfd4aeaa218fb4d0a41ef1d72"
     },
     {
       "path": "public-private-boundaries.md",
@@ -63,7 +63,7 @@
     },
     {
       "path": "sources.md",
-      "sha256": "dae8073626e95c9885fd45acb14fc2d25e381dadd4da2114c5d36d272d72bdb3"
+      "sha256": "201f93354f5f0253bb109879f2eb7511d87aa236f6e53d07c92ce0c974b6ac2e"
     },
     {
       "path": "templates/private-operation-receipt.md",

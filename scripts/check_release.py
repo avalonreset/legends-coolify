@@ -27,6 +27,7 @@ REQUIRED = [
     "CITATION.cff",
     ".legends-module",
     ".legends-router-pin",
+    "routes.json",
     "wiki/index.md",
     "references/sources.md",
     "docs/AGENT-RECIPE.md",
@@ -121,12 +122,22 @@ def check(root: Path = ROOT) -> list[str]:
                 pack_ver = json.loads((root / "knowledge" / "coolify" / "pack.json").read_text(encoding="utf-8-sig")).get("version")
             except ValueError:
                 pass
+        routes_ver = None
+        if (root / "routes.json").is_file():
+            try:
+                routes_data = json.loads((root / "routes.json").read_text(encoding="utf-8-sig"))
+                routes_ver = routes_data.get("version")
+                if not routes_data.get("read_only") or routes_data.get("cost_tag") != "$0":
+                    errors.append("routes.json must declare read_only=true and cost_tag='$0'.")
+            except ValueError:
+                errors.append("routes.json is not valid JSON.")
         vers = {
             m_py.group(1) if m_py else None,
             m_init.group(1) if m_init else None,
             m_cff.group(1) if m_cff else None,
             m_chg.group(1) if m_chg else None,
             pack_ver,
+            routes_ver,
         }
         if None in vers or len(vers) != 1:
             errors.append(f"Version mismatch across metadata files: {vers}")

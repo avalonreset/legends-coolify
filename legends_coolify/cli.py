@@ -7,7 +7,23 @@ import stat
 import sys
 
 from . import __version__
-from .client import Client, CoolifyError, LISTS, backup_summary, deployment_summary, deployment_window, env_summary, identifier, records, scrub_token, summary
+from .client import (
+    Client,
+    CoolifyError,
+    LISTS,
+    backup_summary,
+    deployment_summary,
+    deployment_window,
+    dns_summary,
+    env_summary,
+    extract_collection,
+    identifier,
+    image_scanning_summary,
+    records,
+    scrub_token,
+    summary,
+    vulnerability_summary,
+)
 from .resources import resolve as resolve_resources, status as resources_status
 
 _MACOS_SYSTEM_SYMLINKS = {Path("/var"), Path("/tmp"), Path("/etc")}
@@ -105,6 +121,14 @@ def check_not_cfa_protected(path):
                 continue
 
 
+def _client_get_with_meta(client, path, params=None):
+    if hasattr(client, "get_with_meta"):
+        return client.get_with_meta(path, params=params)
+    payload = client.get(path, params) if params else client.get(path)
+    headers = getattr(client, "last_headers", None)
+    return payload, headers if isinstance(headers, dict) else {}
+
+
 def run(args, client=None):
     report = {"module": "legends-coolify", "version": __version__, "read_only": True,
               "generated_at": datetime.now(timezone.utc).isoformat(), "command": args.command}
@@ -169,7 +193,8 @@ def run(args, client=None):
             found = deployment_summary(item)
             if found["deployment_uuid"] != target:
                 raise CoolifyError("Deployment response UUID does not match the requested target.")
-            return {**report, "status": "pass", "deployment": found}
+            return {**report, "status": "pass", "deployment": found,
+                    "scope_note": "Visibility may be scope-limited by Coolify v4.6+ resource-scoped API tokens."}
         if getattr(args, "uuid", None):
             uuid = identifier(args.uuid)
             total, items = deployment_window(client.get(
@@ -179,11 +204,118 @@ def run(args, client=None):
             return {**report, "status": "pass", "uuid": uuid, "total_count": total,
                     "returned_count": len(shown), "skip": args.skip, "take": args.limit,
                     "has_more": args.skip + len(shown) < total, "deployments": shown,
-                    "note": "History window only; total_count covers all retained deployments."}
+                    "scope_note": "Results may be scope-limited by Coolify v4.6+ resource-scoped API tokens.",
+                    "note": "History window only; total_count covers retained deployments visible to this token (may be scope-limited on Coolify v4.6+ resource-scoped API tokens)."}
         rows = records(client.get("/deployments"))
         return {**report, "status": "pass", "scope": "running",
                 "deployments": [deployment_summary(row) for row in rows],
-                "note": "Currently queued or in-progress deployments; finished history needs --uuid."}
+                "scope_note": "Results may be scope-limited by Coolify v4.6+ resource-scoped API tokens; an empty list does not prove no deployments are running team-wide.",
+                "note": "Currently queued or in-progress deployments visible to this token (may be scope-limited by Coolify v4.6+ resource-scoped API tokens); finished history needs --uuid."}
+    if args.command == "vulnerabilities":
+        app_uuid = getattr(args, "application", None)
+        db_uuid = getattr(args, "database", None)
+        svc_uuid = getattr(args, "service", None)
+        if app_uuid:
+            target_uuid = identifier(app_uuid)
+            scope = "application"
+            path = f"/applications/{target_uuid}/vulnerabilities"
+        elif db_uuid:
+            target_uuid = identifier(db_uuid)
+            scope = "database"
+            path = f"/databases/{target_uuid}/vulnerabilities"
+        elif svc_uuid:
+            target_uuid = identifier(svc_uuid)
+            scope = "service"
+            path = f"/services/{target_uuid}/vulnerabilities"
+        else:
+            target_uuid = None
+            scope = "all"
+            path = "/vulnerabilities"
+        params = {}
+        if getattr(args, "page", None) is not None:
+            params["page"] = args.page
+        if getattr(args, "per_page", None) is not None:
+            params["per_page"] = args.per_page
+        payload, headers = _client_get_with_meta(client, path, params or None)
+        col = extract_collection(
+            payload,
+            headers=headers,
+            wrapper_keys=("data", "resources", "vulnerabilities", "items"),
+        )
+        items = [vulnerability_summary(entry) for entry in col["items"]]
+        out = {
+            **report,
+            "status": "pass",
+            "scope": scope,
+            "envelope_format": col["envelope_format"],
+            "pagination_source": col["pagination_source"],
+            "total_count": col["total_count"],
+            "returned_count": len(items),
+            "has_more": col["has_more"],
+            "vulnerabilities": items,
+            "scope_note": "Results may be scope-limited by Coolify v4.6+ resource-scoped API tokens.",
+            "note": "Recorded vulnerability scan metadata only; handles both v4.7.x wrapped envelopes and v4.8.0-rc.1 plain arrays with X-Total-Count.",
+        }
+        if target_uuid is not None:
+            out["uuid"] = target_uuid
+        return out
+    if args.command == "image-scanning":
+        server_uuid = identifier(args.uuid)
+        payload, headers = _client_get_with_meta(client, f"/servers/{server_uuid}/image-scanning")
+        scan = image_scanning_summary(payload, headers=headers)
+        return {
+            **report,
+            "status": "pass",
+            "server_uuid": server_uuid,
+            "image_scanning": scan,
+            "note": "Read-only server image-scanning configuration and scan metadata; does not trigger scans or prove runtime security.",
+        }
+    if args.command == "dns":
+        app_uuid = getattr(args, "application", None)
+        svc_uuid = getattr(args, "service", None)
+        if app_uuid:
+            target_uuid = identifier(app_uuid)
+            scope = "application"
+            path = f"/applications/{target_uuid}/dns"
+        elif svc_uuid:
+            target_uuid = identifier(svc_uuid)
+            scope = "service"
+            path = f"/services/{target_uuid}/dns"
+        else:
+            target_uuid = None
+            scope = "zones"
+            path = "/dns/zones"
+        payload, headers = _client_get_with_meta(client, path)
+        dns_wrapper_keys = ("data", "zones", "records", "domains", "resources", "items")
+        if isinstance(payload, dict) and not any(k in payload for k in dns_wrapper_keys):
+            items = [dns_summary(payload)]
+            envelope_format = "object"
+            pagination_source = None
+            total_count = 1
+            has_more = False
+        else:
+            col = extract_collection(payload, headers=headers, wrapper_keys=dns_wrapper_keys)
+            items = [dns_summary(entry) for entry in col["items"]]
+            envelope_format = col["envelope_format"]
+            pagination_source = col["pagination_source"]
+            total_count = col["total_count"]
+            has_more = col["has_more"]
+        out = {
+            **report,
+            "status": "pass",
+            "scope": scope,
+            "envelope_format": envelope_format,
+            "pagination_source": pagination_source,
+            "total_count": total_count,
+            "returned_count": len(items),
+            "has_more": has_more,
+            "dns": items,
+            "single_writer_boundary": "Coolify /dns routes are read-only here; legends-cloudflare owns Cloudflare DNS writes.",
+            "note": "Read-only DNS zone or resource routing metadata from Coolify. Coolify /dns routes are read-only here; legends-cloudflare owns DNS writes.",
+        }
+        if target_uuid is not None:
+            out["uuid"] = target_uuid
+        return out
     uuid = identifier(args.uuid)
     if args.command == "env":
         rows = records(client.get(f"/applications/{uuid}/envs"))
@@ -287,7 +419,19 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Read-only Coolify checks. Knowledge vault: wiki/index.md in the source distribution.")
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command", required=True)
-    for command in ("doctor", "inventory", "health", "env", "backups", "plan", "deployments", "resources"):
+    for command in (
+        "doctor",
+        "inventory",
+        "health",
+        "env",
+        "backups",
+        "plan",
+        "deployments",
+        "vulnerabilities",
+        "image-scanning",
+        "dns",
+        "resources",
+    ):
         cmd = sub.add_parser(command)
         if command != "resources":
             cmd.add_argument("--out", type=Path, help="Create a new private JSON report; refuses to overwrite existing files.")
@@ -297,6 +441,9 @@ def main(argv=None):
             cmd.add_argument("--live", action="store_true", help="Verify instance health and authenticated application listing.")
         if command in ("env", "backups", "plan"):
             cmd.add_argument("--uuid", required=True)
+        if command == "image-scanning":
+            cmd.add_argument("--uuid", "--server", dest="uuid", required=True,
+                             help="Server UUID for image-scanning status.")
         if command == "deployments":
             targets = cmd.add_mutually_exclusive_group()
             targets.add_argument("--uuid", help="Application UUID for deployment history.")
@@ -305,6 +452,19 @@ def main(argv=None):
                              help="History window size, 1-50 (default 10).")
             cmd.add_argument("--skip", type=bounded_int("skip", 0, 100000), default=0,
                              help="History window offset (default 0).")
+        if command == "vulnerabilities":
+            vtargets = cmd.add_mutually_exclusive_group()
+            vtargets.add_argument("--application", help="Application UUID for scoped vulnerability inspection.")
+            vtargets.add_argument("--database", help="Database UUID for scoped vulnerability inspection.")
+            vtargets.add_argument("--service", help="Service UUID for scoped vulnerability inspection.")
+            cmd.add_argument("--page", type=bounded_int("page", 1, 10000), default=None,
+                             help="Optional 1-based page number (Coolify v4.8+ pagination).")
+            cmd.add_argument("--per-page", dest="per_page", type=bounded_int("per_page", 1, 100), default=None,
+                             help="Optional items per page, 1-100 (Coolify v4.8+ pagination).")
+        if command == "dns":
+            dtargets = cmd.add_mutually_exclusive_group()
+            dtargets.add_argument("--application", help="Application UUID for read-only application DNS inspection.")
+            dtargets.add_argument("--service", help="Service UUID for read-only service DNS inspection.")
     args = parser.parse_args(argv)
     try:
         if getattr(args, "out", None):

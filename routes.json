@@ -1,0 +1,371 @@
+{
+  "schema": "legends.routes/v1",
+  "module": "legends-coolify",
+  "version": "0.3.0",
+  "read_only": true,
+  "cost_tag": "$0",
+  "cost_usd": 0,
+  "upstream_coolify_target": "v4.7.10",
+  "forward_compatible_with": [
+    "v4.8.0-rc.1"
+  ],
+  "token_abilities": {
+    "required_by_module": [
+      "read"
+    ],
+    "not_required_by_module": [
+      "read:sensitive",
+      "write",
+      "delete",
+      "deploy",
+      "root",
+      "terminal"
+    ],
+    "notes": "Coolify v4.6+ supports resource-scoped tokens (All resources in the team vs Selected projects/environments/resources) and splits write from delete. Coolify v4.8.0-rc.1 adds terminal for exec endpoints. legends-coolify strips secret values and logs locally and never requires read:sensitive or mutating abilities."
+  },
+  "routes": [
+    {
+      "command": "doctor",
+      "method": "OFFLINE",
+      "endpoint": null,
+      "required_ability": "none",
+      "sensitive_ability_required": false,
+      "read_only": true,
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "description": "Offline Python runtime and SHA-256 knowledge-pack readiness check."
+    },
+    {
+      "command": "resources",
+      "method": "OFFLINE",
+      "endpoint": null,
+      "required_ability": "none",
+      "sensitive_ability_required": false,
+      "read_only": true,
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "description": "Offline discovery and SHA-256 verification of packaged recipe and knowledge-pack files."
+    },
+    {
+      "command": "doctor --live",
+      "method": "GET",
+      "endpoint": "/api/health",
+      "required_ability": "none",
+      "sensitive_ability_required": false,
+      "read_only": true,
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "description": "Public Coolify instance health check (paired with authenticated /api/v1/applications and /api/v1/version)."
+    },
+    {
+      "command": "doctor --live",
+      "method": "GET",
+      "endpoint": "/api/v1/version",
+      "required_ability": "read",
+      "sensitive_ability_required": false,
+      "read_only": true,
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "description": "Read running Coolify control-plane version during live readiness check."
+    },
+    {
+      "command": "inventory",
+      "method": "GET",
+      "endpoint": "/api/v1/applications",
+      "required_ability": "read",
+      "sensitive_ability_required": false,
+      "read_only": true,
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "scope_limited_by_v46_tokens": true,
+      "description": "Whitelisted application summaries (also used by health and doctor --live)."
+    },
+    {
+      "command": "inventory",
+      "method": "GET",
+      "endpoint": "/api/v1/databases",
+      "required_ability": "read",
+      "sensitive_ability_required": false,
+      "read_only": true,
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "scope_limited_by_v46_tokens": true,
+      "description": "Whitelisted database summaries (also used by health)."
+    },
+    {
+      "command": "inventory",
+      "method": "GET",
+      "endpoint": "/api/v1/services",
+      "required_ability": "read",
+      "sensitive_ability_required": false,
+      "read_only": true,
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "scope_limited_by_v46_tokens": true,
+      "description": "Whitelisted service summaries (also used by health)."
+    },
+    {
+      "command": "inventory",
+      "method": "GET",
+      "endpoint": "/api/v1/servers",
+      "required_ability": "read",
+      "sensitive_ability_required": false,
+      "read_only": true,
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "scope_limited_by_v46_tokens": true,
+      "description": "Whitelisted server summaries."
+    },
+    {
+      "command": "inventory",
+      "method": "GET",
+      "endpoint": "/api/v1/projects",
+      "required_ability": "read",
+      "sensitive_ability_required": false,
+      "read_only": true,
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "scope_limited_by_v46_tokens": true,
+      "description": "Whitelisted project summaries."
+    },
+    {
+      "command": "health",
+      "method": "GET",
+      "endpoint": "/api/v1/{applications|databases|services}",
+      "required_ability": "read",
+      "sensitive_ability_required": false,
+      "read_only": true,
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "scope_limited_by_v46_tokens": true,
+      "description": "Container/resource status summaries across applications, databases, and services."
+    },
+    {
+      "command": "env --uuid <uuid>",
+      "method": "GET",
+      "endpoint": "/api/v1/applications/{uuid}/envs",
+      "required_ability": "read",
+      "sensitive_ability_required": false,
+      "read_only": true,
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "description": "Environment variable key names and lifecycle flags only; secret values are stripped locally."
+    },
+    {
+      "command": "backups --uuid <uuid>",
+      "method": "GET",
+      "endpoint": "/api/v1/databases/{uuid}/backups",
+      "required_ability": "read",
+      "sensitive_ability_required": false,
+      "read_only": true,
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "description": "Database backup schedule metadata only (does not prove backup completion or restore readiness)."
+    },
+    {
+      "command": "plan --uuid <uuid>",
+      "method": "GET",
+      "endpoint": "/api/v1/applications/{uuid}",
+      "required_ability": "read",
+      "sensitive_ability_required": false,
+      "read_only": true,
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "description": "Verify application UUID identity and generate an advisory 7-point rollout checklist."
+    },
+    {
+      "command": "deployments",
+      "method": "GET",
+      "endpoint": "/api/v1/deployments",
+      "required_ability": "read",
+      "sensitive_ability_required": false,
+      "read_only": true,
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "scope_limited_by_v46_tokens": true,
+      "description": "Queued and in-progress deployments (logs stripped; may be scope-limited by Coolify v4.6+ resource-scoped tokens)."
+    },
+    {
+      "command": "deployments --uuid <uuid>",
+      "method": "GET",
+      "endpoint": "/api/v1/deployments/applications/{uuid}",
+      "required_ability": "read",
+      "sensitive_ability_required": false,
+      "read_only": true,
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "scope_limited_by_v46_tokens": true,
+      "query_params": [
+        "skip",
+        "take"
+      ],
+      "description": "Bounded newest-first deployment history window for one application (logs stripped)."
+    },
+    {
+      "command": "deployments --deployment-uuid <uuid>",
+      "method": "GET",
+      "endpoint": "/api/v1/deployments/{uuid}",
+      "required_ability": "read",
+      "sensitive_ability_required": false,
+      "read_only": true,
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "scope_limited_by_v46_tokens": true,
+      "description": "Single deployment metadata by UUID with response identity verification (logs stripped)."
+    },
+    {
+      "command": "vulnerabilities",
+      "method": "GET",
+      "endpoint": "/api/v1/vulnerabilities",
+      "required_ability": "read",
+      "sensitive_ability_required": false,
+      "read_only": true,
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "scope_limited_by_v46_tokens": true,
+      "query_params": [
+        "page",
+        "per_page"
+      ],
+      "response_formats": [
+        "wrapped:data",
+        "wrapped:resources",
+        "array+X-Total-Count"
+      ],
+      "description": "Team-visible vulnerability scan summaries; parses both v4.7.x wrapped envelopes and v4.8.0-rc.1 plain arrays with X-Total-Count."
+    },
+    {
+      "command": "vulnerabilities --application <uuid>",
+      "method": "GET",
+      "endpoint": "/api/v1/applications/{uuid}/vulnerabilities",
+      "required_ability": "read",
+      "sensitive_ability_required": false,
+      "read_only": true,
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "scope_limited_by_v46_tokens": true,
+      "query_params": [
+        "page",
+        "per_page"
+      ],
+      "response_formats": [
+        "wrapped:data",
+        "wrapped:resources",
+        "array+X-Total-Count"
+      ],
+      "description": "Application-scoped vulnerability scan summaries."
+    },
+    {
+      "command": "vulnerabilities --database <uuid>",
+      "method": "GET",
+      "endpoint": "/api/v1/databases/{uuid}/vulnerabilities",
+      "required_ability": "read",
+      "sensitive_ability_required": false,
+      "read_only": true,
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "scope_limited_by_v46_tokens": true,
+      "query_params": [
+        "page",
+        "per_page"
+      ],
+      "response_formats": [
+        "wrapped:data",
+        "wrapped:resources",
+        "array+X-Total-Count"
+      ],
+      "description": "Database-scoped vulnerability scan summaries."
+    },
+    {
+      "command": "vulnerabilities --service <uuid>",
+      "method": "GET",
+      "endpoint": "/api/v1/services/{uuid}/vulnerabilities",
+      "required_ability": "read",
+      "sensitive_ability_required": false,
+      "read_only": true,
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "scope_limited_by_v46_tokens": true,
+      "query_params": [
+        "page",
+        "per_page"
+      ],
+      "response_formats": [
+        "wrapped:data",
+        "wrapped:resources",
+        "array+X-Total-Count"
+      ],
+      "description": "Service-scoped vulnerability scan summaries."
+    },
+    {
+      "command": "image-scanning --uuid <server-uuid>",
+      "method": "GET",
+      "endpoint": "/api/v1/servers/{uuid}/image-scanning",
+      "required_ability": "read",
+      "sensitive_ability_required": false,
+      "read_only": true,
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "response_formats": [
+        "object",
+        "wrapped:data",
+        "array+X-Total-Count"
+      ],
+      "description": "Read-only server image-scanning configuration and scan metadata (--server alias also accepted)."
+    },
+    {
+      "command": "dns",
+      "method": "GET",
+      "endpoint": "/api/v1/dns/zones",
+      "required_ability": "read",
+      "sensitive_ability_required": false,
+      "read_only": true,
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "response_formats": [
+        "wrapped:data",
+        "wrapped:zones",
+        "wrapped:resources",
+        "array+X-Total-Count"
+      ],
+      "single_writer_boundary": "Coolify /dns/zones is read-only here; legends-cloudflare owns Cloudflare DNS writes.",
+      "description": "Read-only Coolify DNS zones inspection."
+    },
+    {
+      "command": "dns --application <uuid>",
+      "method": "GET",
+      "endpoint": "/api/v1/applications/{uuid}/dns",
+      "required_ability": "read",
+      "sensitive_ability_required": false,
+      "read_only": true,
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "response_formats": [
+        "object",
+        "wrapped:data",
+        "wrapped:records",
+        "array+X-Total-Count"
+      ],
+      "single_writer_boundary": "Coolify /applications/{uuid}/dns is read-only here; legends-cloudflare owns Cloudflare DNS writes.",
+      "description": "Read-only application DNS status and routing metadata."
+    },
+    {
+      "command": "dns --service <uuid>",
+      "method": "GET",
+      "endpoint": "/api/v1/services/{uuid}/dns",
+      "required_ability": "read",
+      "sensitive_ability_required": false,
+      "read_only": true,
+      "cost_tag": "$0",
+      "cost_usd": 0,
+      "response_formats": [
+        "object",
+        "wrapped:data",
+        "wrapped:records",
+        "array+X-Total-Count"
+      ],
+      "single_writer_boundary": "Coolify /services/{uuid}/dns is read-only here; legends-cloudflare owns Cloudflare DNS writes.",
+      "description": "Read-only service DNS status and routing metadata."
+    }
+  ]
+}

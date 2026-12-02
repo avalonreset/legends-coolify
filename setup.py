@@ -26,6 +26,7 @@ MIRROR_FILES = [
     "CHANGELOG.md",
     ".legends-module",
     ".legends-router-pin",
+    "routes.json",
 ]
 MIRROR_DIRS = ["docs", "knowledge", "skills", "wiki", "references", "templates", "assets"]
 MIRROR_SUFFIXES = {".md", ".json", ".png", ".webp", ".svg"}

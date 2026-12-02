@@ -47,7 +47,7 @@ Once [`cto-legends`](https://github.com/avalonreset/cto-legends) is installed, y
 
 Every live request passes through a hardened standard-library transport before a socket opens:
 
-- **Fixed GET allowlist:** Only `/health`, `/version`, `/applications`, `/databases`, `/services`, `/servers`, `/projects`, `/applications/<uuid>`, `/applications/<uuid>/envs`, `/databases/<uuid>/backups`, `/deployments`, `/deployments/<uuid>`, and paginated `/deployments/applications/<uuid>?skip=M&take=N` are permitted. Every mutating or log-export endpoint is rejected offline before network access.
+- **Fixed GET allowlist:** Only `/health`, `/version`, `/applications`, `/databases`, `/services`, `/servers`, `/projects`, `/applications/<uuid>`, `/applications/<uuid>/envs`, `/databases/<uuid>/backups`, `/deployments`, `/deployments/<uuid>`, paginated `/deployments/applications/<uuid>?skip=M&take=N`, `/vulnerabilities`, `/(applications|databases|services)/<uuid>/vulnerabilities`, `/servers/<uuid>/image-scanning`, `/dns/zones`, and `/(applications|services)/<uuid>/dns` are permitted (see [routes.json](routes.json)). Every mutating or log-export endpoint is rejected offline before network access.
 - **DNS pinning, redirect refusal, and proxy isolation:** The client requires verified `https://` origins without credentials, paths, or query strings, ignores ambient proxy environment variables, refuses all `3xx` redirects (`NoRedirect`), caps responses at `8 MiB`, and rejects duplicate JSON keys.
 - **Loopback, metadata, and private-LAN controls:** Loopback (`localhost`, `127.0.0.0/8`, `::1`), unspecified (`0.0.0.0/8`), multicast, and cloud link-local metadata (`169.254.0.0/16`, `fe80::/10`) addresses are blocked unconditionally. Private RFC1918, IPv6 ULA, and Tailscale (`100.64.0.0/10`, `.ts.net`) origins are rejected by default unless you explicitly pass `--allow-private-host` (or set `COOLIFY_ALLOW_PRIVATE_HOST=1`) for an authorized private-LAN Coolify server.
 
@@ -59,7 +59,9 @@ Every live request passes through a hardened standard-library transport before a
 | **Estate Inventory & Health** | `inventory`, `health` | Whitelisted summaries across `applications`, `databases`, `services`, `servers`, and `projects`. Records per-endpoint errors as `"status": "partial"` (exit code `1`) rather than hiding failed collections as zero resources. |
 | **Secret-Free Env Hygiene** | `env --uuid <app-uuid>` | Emits variable key names and `is_preview`, `is_runtime`, `is_buildtime` scope booleans with `values_included: false`. Never exports secret values even for variables marked public. |
 | **Database Backup Schedules** | `backups --uuid <db-uuid>` | Emits schedule UUIDs, `enabled`, `frequency`, and `save_s3` flags alongside `restore_verified: false` and `execution_success_verified: false`. |
-| **Deployment Queue & History** | `deployments [--uuid \| --deployment-uuid]` | Inspects queued/in-progress deployments, bounded per-app history windows (`--limit 1..50`, `--skip 0..100000`), or a single deployment UUID with normalized outcomes (`active`, `finished`, `failed`, `cancelled`) and zero build-log leakage. |
+| **Deployment Queue & History** | `deployments [--uuid \| --deployment-uuid]` | Inspects queued/in-progress deployments, bounded per-app history windows (`--limit 1..50`, `--skip 0..100000`), or a single deployment UUID with normalized outcomes (`active`, `finished`, `failed`, `cancelled`), zero build-log leakage, and explicit resource-scoped API token visibility notes. |
+| **Vulnerability & Image Scan Audit** | `vulnerabilities`, `image-scanning --uuid <server-uuid>` | Inspects team-wide or per-resource (`--application`, `--database`, `--service`) vulnerability summaries and server image-scanning config/status; handles both wrapped JSON envelopes and plain JSON arrays with `X-Total-Count`. |
+| **Read-Only DNS Inspection** | `dns [--application \| --service <uuid>]` | Inspects Coolify `/dns/zones` and resource DNS metadata read-only; enforces the single-writer DNS boundary where [`legends-cloudflare`](https://github.com/avalonreset/legends-cloudflare) owns Cloudflare DNS writes. |
 | **Advisory Rollout Checklist** | `plan --uuid <app-uuid>` | Verifies target application UUID identity and returns a 7-point pre-deployment, single-writer migration, and rollback checklist with `executed: false`. |
 | **Knowledge Pack Discovery** | `resources` | Offline JSON resolution of `root`, `recipe`, `pack_dir`, `pack_manifest`, and `pack_files` across wheel installs (`package_data`) and source checkouts (`checkout`), verifying every file's SHA-256 hash. |
 
@@ -93,7 +95,13 @@ legends-coolify deployments
 legends-coolify deployments --uuid YOUR_APPLICATION_UUID --limit 10 --skip 0
 legends-coolify deployments --deployment-uuid YOUR_DEPLOYMENT_UUID
 
-# 5. Generate a 7-point pre-deployment and rollback checklist or resolve knowledge-pack paths
+# 5. Audit vulnerabilities, server image scanning, and read-only Coolify DNS zones
+legends-coolify vulnerabilities
+legends-coolify vulnerabilities --application YOUR_APPLICATION_UUID
+legends-coolify image-scanning --uuid YOUR_SERVER_UUID
+legends-coolify dns
+
+# 6. Generate a 7-point pre-deployment and rollback checklist or resolve knowledge-pack paths
 legends-coolify plan --uuid YOUR_APPLICATION_UUID
 legends-coolify resources
 ```
@@ -107,7 +115,7 @@ Inspection commands emit JSON to standard output or write to a new private file 
 
 ### Agent setup (via `cto-legends`)
 
-The shared [`cto-legends`](https://github.com/avalonreset/cto-legends) skill discovers the module and loads its [agent recipe](docs/AGENT-RECIPE.md) on demand. It is the only registered skill; no additional module skill, MCP server, or model subscription is required by this package.
+The shared [`cto-legends`](https://github.com/avalonreset/cto-legends) skill discovers the module and loads its [agent recipe](docs/AGENT-RECIPE.md) on demand. It is the only registered skill; no additional module skill or model subscription is required by this package. Coolify itself ships a built-in Streamable HTTP `/mcp` server (off by default on self-hosted instances) and an official [`coolify-cli`](https://github.com/coollabsio/coolify-cli) for live execution; `legends-coolify` intentionally remains a deterministic, strictly read-only HTTPS CLI so agents can audit infrastructure with a fixed GET allowlist, local secret/log stripping, forward-compatible response parsing, and offline runbooks before any authorized mutation. See [docs/AGENT-RECIPE.md](docs/AGENT-RECIPE.md) and [references/sources.md](references/sources.md) for pinned upstream compatibility versions.
 
 ```sh
 cto-legends sync --apply
@@ -138,7 +146,7 @@ legends-coolify resources
 | Component | Responsibility |
 | :--- | :--- |
 | [`legends-hetzner`](https://github.com/avalonreset/legends-hetzner) | Inspect, size, and provision Hetzner Cloud servers through hash-locked provider workflows. |
-| [`legends-cloudflare`](https://github.com/avalonreset/legends-cloudflare) | Audit and govern DNS records, zone settings, and edge TLS routing. |
+| [`legends-cloudflare`](https://github.com/avalonreset/legends-cloudflare) | Audit and govern DNS records, zone settings, and edge TLS routing (single-writer owner of Cloudflare DNS writes; Coolify `/dns` routes stay read-only in `legends-coolify`). |
 | [Coolify](https://coolify.io/) | Build and run applications, services, and databases on your chosen servers. |
 | `legends-coolify` | Audit that Coolify platform over read-only HTTPS and guide your agent through source-cited operational runbooks. |
 | [`legends-empire`](https://github.com/avalonreset/legends-empire) | Attach reusable module reference packs alongside your private project notes, decisions, and receipts. |
@@ -153,6 +161,7 @@ For optional [`legends-empire`](https://github.com/avalonreset/legends-empire) a
 
 | Location | Purpose |
 | :--- | :--- |
+| `routes.json` | Machine-readable catalog of every read-only command, endpoint, required Coolify token ability, and `$0` cost tag ([routes.json](routes.json)) |
 | `wiki/` | Reusable source-cited Coolify operational runbooks and navigation ([wiki/index.md](wiki/index.md)) |
 | `references/` | Dated source evidence and claim coverage ([references/sources.md](references/sources.md)) |
 | `templates/` | Starting points for private operational records ([templates/private-operation-receipt.md](templates/private-operation-receipt.md)) |

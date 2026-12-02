@@ -280,6 +280,8 @@ def minimal_tree(root):
             )
         elif name == "knowledge/coolify/pack.json":
             target.write_text('{"files": []}\n', encoding="utf-8")
+        elif name == "routes.json":
+            target.write_text('{"read_only": true, "cost_tag": "$0", "routes": []}\n', encoding="utf-8")
         else:
             target.write_bytes(skill_bytes)
 

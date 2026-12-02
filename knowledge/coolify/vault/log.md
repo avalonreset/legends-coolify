@@ -1,5 +1,11 @@
 # Knowledge log
 
+## 2026-12-02: Coolify v4.7.10 / v4.8.0-rc.1 refresh and read-only security/DNS routes
+
+Upgraded upstream Coolify coverage from `v4.4.6` to **`v4.7.10`** (349 API routes) with forward compatibility for **`v4.8.0-rc.1`** (385 API routes) across the [source ledger](sources.md) (S23-S29), [API and permissions](api-and-permissions.md), [PaaS lifecycle and version drift](paas-lifecycle-and-versions.md), [deployment and rollback](deployment-and-rollback.md), [environment, TLS and CORS](environment-tls-cors.md), [Coolify and Hetzner boundary](coolify-hetzner-boundary.md), and the agent recipe. Added read-only `vulnerabilities`, `image-scanning`, and `dns` CLI commands with forward-compatible parsing for both wrapped envelopes and `v4.8.0-rc.1` plain JSON arrays (`X-Total-Count`), added `routes.json`, documented Coolify `v4.6+` resource-scoped API tokens (`read`, `read:sensitive`, `write`, `delete`, `deploy`, `root`, plus `v4.8.0-rc.1` `terminal`), Traefik `v3.8` default, Coolify's built-in Streamable HTTP `/mcp` server (`v4.5.0+`) and `coolify-cli v1.11.0`, and the explicit single-writer DNS boundary alongside `legends-cloudflare`. Rebuilt `knowledge/coolify/pack.json` hashes for `0.3.0`.
+
+Evidence level: documentation and pinned upstream releases/routes reviewed. This entry does not attest to live deployments, backup execution, restore drills, or production security certification.
+
 ## 2026-10-10: deployment status reads
 
 Covered the `deployments` command (running list, bounded history with `--limit`/`--skip`, single by UUID) in the [deployment note](deployment-and-rollback.md), the [vault index](index.md), and the agent recipe. Route shapes, `read` ability, skip/take behavior, and the `{count, deployments}` envelope are pinned to Coolify v4.4.6 in ledger sources S20-S22 ([sources](sources.md)). Rebuilt the optional Empire knowledge pack from current sources after the QA staging deletion.

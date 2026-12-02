@@ -15,6 +15,7 @@ Coolify on Hetzner Cloud is an optional application layer above an ordinary serv
 | --- | --- | --- |
 | App image build and publish | Hetzner | Packer and cloud-init build; see the apps repository. Image faults are Hetzner-side. |
 | Server lifecycle, keys, backups, snapshots | Server owner plus `legends-hetzner` | Planned creates, read-only checks, private server records. |
+| DNS zones, records, edge routing writes | Domain owner plus `legends-cloudflare` | Single-writer owner of Cloudflare DNS writes. Coolify `v4.5+` `/dns/zones` and Cloudflare Tunnel features are inspected read-only via `legends-coolify dns` and never mutated here. |
 | Coolify behavior, projects, env vars, domains, in-app backups | Coolify upstream and the server owner | Docs at `https://coolify.io/docs/`. Never in server-module scope. |
 | Credentials and app data on the server | Server owner | Keep in owner records, never in this vault or pack. |
 

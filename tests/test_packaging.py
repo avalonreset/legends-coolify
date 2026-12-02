@@ -43,6 +43,7 @@ REQUIRED_DATA = [
     "legends_coolify/_data/CHANGELOG.md",
     "legends_coolify/_data/.legends-module",
     "legends_coolify/_data/.legends-router-pin",
+    "legends_coolify/_data/routes.json",
 ]
 
 

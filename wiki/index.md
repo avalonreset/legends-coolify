@@ -6,9 +6,9 @@ Start with [Overview](overview.md), [Current focus](hot.md), and the [source led
 
 | Task | Read | Tool support |
 | --- | --- | --- |
-| Connect safely | [API and permissions](api-and-permissions.md) | `doctor` checks local readiness |
-| Understand resources | [Inventory and health](inventory-and-health.md) | `inventory`, `health` |
-| Review configuration | [Environment, TLS and CORS](environment-tls-cors.md) | `env --uuid` lists names only |
+| Connect safely | [API and permissions](api-and-permissions.md) | `doctor` checks local readiness; `routes.json` lists read-only abilities |
+| Understand resources | [Inventory and health](inventory-and-health.md) | `inventory`, `health`, `vulnerabilities`, `image-scanning` |
+| Review configuration | [Environment, TLS and CORS](environment-tls-cors.md) | `env --uuid` lists names only; `dns` inspects zones read-only |
 | Prepare a change | [Deployment and rollback](deployment-and-rollback.md) | `plan --uuid` is advisory; `deployments` reads running and history windows |
 | Assess recoverability | [Backups and restore](backups-and-restore.md) | `backups --uuid` reads schedule metadata |
 | Move a workload | [Migration and single writer](migration-and-single-writer.md) | Read-only evidence plus private plan |

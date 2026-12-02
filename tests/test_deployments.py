@@ -46,6 +46,7 @@ class Deployments(unittest.TestCase):
         report = run(args(), Fake({"/deployments": [item]}))
         self.assertEqual(report["scope"], "running")
         self.assertEqual(report["deployments"][0]["outcome"], "active")
+        self.assertIn("v4.6+", report["scope_note"])
         self.assertNotIn("secret-sentinel", json.dumps(report))
         self.assertNotIn("logs", report["deployments"][0])
 
@@ -66,6 +67,7 @@ class Deployments(unittest.TestCase):
     def test_single_deployment_matches_target(self):
         report = run(args(deployment_uuid="d1"), Fake({"/deployments/d1": entry("d1")}))
         self.assertEqual(report["deployment"]["deployment_uuid"], "d1")
+        self.assertIn("v4.6+", report["scope_note"])
 
     def test_single_deployment_mismatch_fails(self):
         with self.assertRaisesRegex(CoolifyError, "does not match"):
@@ -83,6 +85,7 @@ class Deployments(unittest.TestCase):
         self.assertEqual(report["returned_count"], 10)
         self.assertEqual((report["skip"], report["take"]), (0, 10))
         self.assertTrue(report["has_more"])
+        self.assertIn("v4.6+", report["scope_note"])
         self.assertEqual(fake.calls, ["/deployments/applications/demo-app"])
         self.assertEqual(fake.params, [{"skip": 0, "take": 10}])
 

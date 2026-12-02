@@ -121,12 +121,32 @@ class _PinnedHTTPSHandler(HTTPSHandler):
 
 
 LISTS = {"applications", "databases", "services", "servers", "projects"}
-DETAIL = re.compile(r"^/(applications|databases)/[A-Za-z0-9_-]{1,128}(?:/(envs|backups))?$")
+STATIC_PATHS = {"/health", "/version", "/deployments", "/vulnerabilities", "/dns/zones"} | {
+    "/" + item for item in LISTS
+}
+DETAIL = re.compile(
+    r"^/(applications|databases|services|servers)/[A-Za-z0-9_-]{1,128}"
+    r"(?:/(envs|backups|vulnerabilities|image-scanning|dns))?$"
+)
+ALLOWED_DETAIL_SUBS = {
+    ("applications", "envs"),
+    ("applications", "vulnerabilities"),
+    ("applications", "dns"),
+    ("databases", "backups"),
+    ("databases", "vulnerabilities"),
+    ("services", "vulnerabilities"),
+    ("services", "dns"),
+    ("servers", "image-scanning"),
+}
 DEPLOY_DETAIL = re.compile(r"^/deployments/(?:applications/)?[A-Za-z0-9_-]{1,128}$")
+VULN_PATHS = re.compile(
+    r"^/(?:vulnerabilities|(?:applications|databases|services)/[A-Za-z0-9_-]{1,128}/vulnerabilities)$"
+)
 
-# Query windows are only meaningful on the paginated deployment-history route.
-# Keys outside this table are rejected before any network access.
+# Query windows are only accepted on reviewed paginated read routes.
+# Keys outside these tables are rejected before any network access.
 HISTORY_PARAMS = {"/deployments/applications/": {"skip": (0, 100000), "take": (1, 50)}}
+VULNERABILITY_PARAMS = {"page": (1, 10000), "per_page": (1, 100)}
 
 DEPLOYMENT_OUTCOMES = {
     "queued": "active",
@@ -144,19 +164,20 @@ def identifier(value):
 
 
 def allowed_path(path):
-    if path in {"/health", "/version", "/deployments"} | {"/" + item for item in LISTS}:
+    if path in STATIC_PATHS:
         return True
     match = DETAIL.fullmatch(path)
-    if match and (match[2] is None or (match[1], match[2]) in {
-            ("applications", "envs"), ("databases", "backups")}):
-        return True
+    if match:
+        if match[2] is None:
+            return match[1] in {"applications", "databases"}
+        return (match[1], match[2]) in ALLOWED_DETAIL_SUBS
     if path == "/deployments/applications":
         return False
     return bool(DEPLOY_DETAIL.fullmatch(path))
 
 
 def validated_params(path, params):
-    """Accept only the documented integer window for deployment history."""
+    """Accept only documented integer pagination windows on reviewed routes."""
     if not params:
         return {}
     table = None
@@ -164,8 +185,10 @@ def validated_params(path, params):
         if path.startswith(prefix) and DEPLOY_DETAIL.fullmatch(path):
             table = allowed
             break
+    if table is None and VULN_PATHS.fullmatch(path):
+        table = VULNERABILITY_PARAMS
     if table is None:
-        raise CoolifyError("Query parameters are only supported for application deployment history.")
+        raise CoolifyError("Query parameters are only supported for application deployment history and vulnerabilities pagination.")
     clean = {}
     for key, value in params.items():
         bounds = table.get(key)
@@ -228,6 +251,7 @@ class Client:
         self.base_url = base_url.rstrip("/")
         self._token = token
         self.timeout = timeout
+        self.last_headers = {}
         # Avoid implicit credential routing through ambient proxy settings and pin resolved IPs.
         self._opener = build_opener(
             ProxyHandler({}),
@@ -235,7 +259,7 @@ class Client:
             _PinnedHTTPSHandler(allow_private_host=self.allow_private_host),
         )
 
-    def get(self, path, params=None):
+    def get_with_meta(self, path, params=None):
         if not allowed_path(path):
             raise CoolifyError("Endpoint is outside the read-only allowlist.")
         query = validated_params(path, params or {})
@@ -252,13 +276,15 @@ class Client:
                 raw = response.read(8 * 1024 * 1024 + 1)
                 if len(raw) > 8 * 1024 * 1024:
                     raise CoolifyError("Response exceeded the 8 MiB limit.")
+                headers = _extract_headers(response)
+                self.last_headers = headers
                 text = raw.decode("utf-8")
                 if path in {"/health", "/version"}:
                     try:
-                        return json.loads(text, object_pairs_hook=_reject_duplicate_keys)
+                        return json.loads(text, object_pairs_hook=_reject_duplicate_keys), headers
                     except ValueError:
-                        return text.strip()
-                return json.loads(text, object_pairs_hook=_reject_duplicate_keys)
+                        return text.strip(), headers
+                return json.loads(text, object_pairs_hook=_reject_duplicate_keys), headers
         except CoolifyError:
             raise
         except HTTPError as error:
@@ -272,6 +298,126 @@ class Client:
             raise CoolifyError("Coolify returned HTTP %d; %s. Response body omitted." % (error.code, hint)) from None
         except (URLError, OSError, ValueError, UnicodeError):
             raise CoolifyError("Coolify request failed: verify network, TLS, instance URL and response format. Details omitted.") from None
+
+    def get(self, path, params=None):
+        payload, _ = self.get_with_meta(path, params=params)
+        return payload
+
+
+def _extract_headers(response):
+    headers = getattr(response, "headers", None)
+    if headers is None:
+        return {}
+    if isinstance(headers, dict):
+        items = headers.items()
+    elif hasattr(headers, "items") and not isinstance(headers, (str, bytes)):
+        try:
+            items = headers.items()
+        except Exception:
+            return {}
+    else:
+        return {}
+    clean = {}
+    try:
+        for pair in items:
+            if not isinstance(pair, tuple) or len(pair) != 2:
+                continue
+            key, val = pair
+            if isinstance(key, str) and isinstance(val, (str, int)):
+                clean[key.lower()] = str(val).strip()
+    except TypeError:
+        return {}
+    return clean
+
+
+def _header_total_count(headers):
+    if not isinstance(headers, dict):
+        return None
+    for key, val in headers.items():
+        if isinstance(key, str) and key.lower() == "x-total-count":
+            text = str(val).strip()
+            if text.isdigit():
+                return int(text)
+    return None
+
+
+def _nonneg_int(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def extract_collection(value, *, headers=None, wrapper_keys=("data", "resources", "vulnerabilities", "zones", "records", "items")):
+    """Parse both v4.7.x wrapped envelopes and v4.8.0-rc.1 plain arrays with X-Total-Count."""
+    header_total = _header_total_count(headers)
+    if isinstance(value, list):
+        if any(not isinstance(item, dict) for item in value):
+            raise CoolifyError("Unexpected list response; refusing to report malformed entries.")
+        total = header_total
+        has_more = total is not None and len(value) < total
+        return {
+            "items": value,
+            "total_count": total,
+            "has_more": has_more,
+            "envelope_format": "array",
+            "pagination_source": "X-Total-Count" if header_total is not None else None,
+        }
+    if isinstance(value, dict):
+        chosen_key = None
+        for key in wrapper_keys:
+            if key in value:
+                chosen_key = key
+                break
+        if chosen_key is None:
+            raise CoolifyError("Unexpected list response; refusing to report an empty inventory as success.")
+        items = value[chosen_key]
+        if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
+            raise CoolifyError("Unexpected list response; refusing to report malformed entries.")
+        meta = value.get("meta") if isinstance(value.get("meta"), dict) else {}
+        pagination = value.get("pagination") if isinstance(value.get("pagination"), dict) else {}
+        links = value.get("links") if isinstance(value.get("links"), dict) else {}
+        env_total = None
+        for candidate in (
+            value.get("total"),
+            value.get("total_count"),
+            value.get("count"),
+            meta.get("total"),
+            pagination.get("total"),
+        ):
+            parsed = _nonneg_int(candidate)
+            if parsed is not None:
+                env_total = parsed
+                break
+        if env_total is not None:
+            total = env_total
+            pagination_source = "envelope"
+        elif header_total is not None:
+            total = header_total
+            pagination_source = "X-Total-Count"
+        else:
+            total = None
+            pagination_source = None
+        has_more = False
+        if total is not None and len(items) < total:
+            has_more = True
+        else:
+            for container in (value, meta, pagination):
+                cur = _nonneg_int(container.get("current_page") if "current_page" in container else container.get("page"))
+                last = _nonneg_int(container.get("last_page") if "last_page" in container else container.get("total_pages"))
+                if cur is not None and last is not None and cur < last:
+                    has_more = True
+                    break
+                if isinstance(container.get("has_more"), bool) and container.get("has_more"):
+                    has_more = True
+                    break
+            if not has_more and isinstance(links.get("next"), str) and links.get("next"):
+                has_more = True
+        return {
+            "items": items,
+            "total_count": total,
+            "has_more": has_more,
+            "envelope_format": "wrapped:" + chosen_key,
+            "pagination_source": pagination_source,
+        }
+    raise CoolifyError("Unexpected list response; refusing to report an empty inventory as success.")
 
 
 def records(value):
@@ -363,6 +509,236 @@ def deployment_window(value, skip, take):
     elif not items or skip + len(items) > total:
         raise CoolifyError("Inconsistent deployment history window; refusing to report it as a trustworthy page.")
     return total, items
+
+
+def _safe_id(value):
+    if isinstance(value, str) and value:
+        return value
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    return None
+
+
+def _severity_counts(mapping):
+    if not isinstance(mapping, dict):
+        return None
+    out = {}
+    for key in ("critical", "high", "medium", "low", "unknown", "total"):
+        parsed = _nonneg_int(mapping.get(key))
+        if parsed is not None:
+            out[key] = parsed
+    if "total" not in out:
+        alt = _nonneg_int(mapping.get("vulnerability_count"))
+        if alt is not None:
+            out["total"] = alt
+    return out or None
+
+
+def vulnerability_summary(item):
+    # Whitelist only; never emit secrets, env values, tokens, or raw scanner logs.
+    if not isinstance(item, dict):
+        raise CoolifyError("Unexpected vulnerability response.")
+    item_id = _safe_id(item.get("uuid")) or _safe_id(item.get("id"))
+    cve = (
+        safe_text(item.get("cve"))
+        or safe_text(item.get("vulnerability_id"))
+        or safe_text(item.get("advisory_id"))
+    )
+    package = (
+        safe_text(item.get("package"))
+        or safe_text(item.get("package_name"))
+        or safe_text(item.get("pkg_name"))
+    )
+    resource_uuid = safe_text(item.get("resource_uuid"))
+    if resource_uuid is None and any(
+        k in item for k in ("resource_type", "type", "vulnerabilities", "critical", "high", "vulnerability_count")
+    ):
+        resource_uuid = safe_text(item.get("uuid"))
+    resource_name = safe_text(item.get("resource_name")) or safe_text(item.get("name"))
+    image = safe_text(item.get("image"))
+    if not any((item_id, cve, package, resource_uuid, resource_name, image)):
+        raise CoolifyError("Unexpected vulnerability response; item identifier is missing.")
+    counts = _severity_counts(item.get("summary") if isinstance(item.get("summary"), dict) else item)
+    result = {
+        "id": item_id,
+        "cve": cve,
+        "severity": safe_text(item.get("severity")),
+        "package": package,
+        "installed_version": safe_text(item.get("installed_version")),
+        "fixed_version": safe_text(item.get("fixed_version")),
+        "status": safe_text(item.get("status")),
+        "resource_uuid": resource_uuid,
+        "resource_name": resource_name,
+        "resource_type": safe_text(item.get("resource_type")) or safe_text(item.get("type")),
+        "image": image,
+        "scanned_at": (
+            safe_text(item.get("scanned_at"))
+            or safe_text(item.get("last_scan_at"))
+            or safe_text(item.get("updated_at"))
+        ),
+    }
+    if counts is not None:
+        result["counts"] = counts
+    return result
+
+
+def _scan_item_summary(item):
+    if not isinstance(item, dict):
+        raise CoolifyError("Unexpected image scanning entry.")
+    item_id = _safe_id(item.get("uuid")) or _safe_id(item.get("id"))
+    image = safe_text(item.get("image")) or safe_text(item.get("name"))
+    status = safe_text(item.get("status"))
+    if not any((item_id, image, status)):
+        raise CoolifyError("Unexpected image scanning entry; identifier is missing.")
+    counts = _severity_counts(item.get("summary") if isinstance(item.get("summary"), dict) else item)
+    out = {
+        "id": item_id,
+        "image": image,
+        "status": status,
+        "scanned_at": (
+            safe_text(item.get("scanned_at"))
+            or safe_text(item.get("last_scan_at"))
+            or safe_text(item.get("updated_at"))
+        ),
+    }
+    if counts is not None:
+        out["counts"] = counts
+    return out
+
+
+_SCAN_CONFIG_KEYS = {
+    "enabled",
+    "is_image_scanning_enabled",
+    "scanner",
+    "tool",
+    "status",
+    "schedule",
+    "cron",
+    "frequency",
+    "last_scan_at",
+    "updated_at",
+    "summary",
+    "counts",
+    "scans",
+    "images",
+    "trivy_version",
+    "server_uuid",
+    "uuid",
+}
+
+
+def image_scanning_summary(value, *, headers=None):
+    # Whitelist server image-scanning settings/status or scan lists without leaking credentials.
+    if isinstance(value, list):
+        col = extract_collection(value, headers=headers)
+        return {
+            "envelope_format": col["envelope_format"],
+            "total_count": col["total_count"],
+            "has_more": col["has_more"],
+            "enabled": None,
+            "scanner": None,
+            "status": None,
+            "schedule": None,
+            "last_scan_at": None,
+            "counts": None,
+            "scans": [_scan_item_summary(entry) for entry in col["items"]],
+        }
+    if not isinstance(value, dict):
+        raise CoolifyError("Unexpected image scanning response.")
+    envelope_format = "object"
+    obj = value
+    if set(value) == {"data"}:
+        inner = value["data"]
+        if isinstance(inner, list):
+            col = extract_collection(value, headers=headers)
+            return {
+                "envelope_format": col["envelope_format"],
+                "total_count": col["total_count"],
+                "has_more": col["has_more"],
+                "enabled": None,
+                "scanner": None,
+                "status": None,
+                "schedule": None,
+                "last_scan_at": None,
+                "counts": None,
+                "scans": [_scan_item_summary(entry) for entry in col["items"]],
+            }
+        if isinstance(inner, dict):
+            obj = inner
+            envelope_format = "wrapped:data"
+        else:
+            raise CoolifyError("Unexpected image scanning response.")
+    if not any(key in obj for key in _SCAN_CONFIG_KEYS):
+        if any(key in obj for key in ("data", "resources", "items")):
+            col = extract_collection(obj, headers=headers, wrapper_keys=("data", "resources", "items"))
+            return {
+                "envelope_format": col["envelope_format"],
+                "total_count": col["total_count"],
+                "has_more": col["has_more"],
+                "enabled": None,
+                "scanner": None,
+                "status": None,
+                "schedule": None,
+                "last_scan_at": None,
+                "counts": None,
+                "scans": [_scan_item_summary(entry) for entry in col["items"]],
+            }
+        raise CoolifyError("Unexpected image scanning response.")
+    enabled = obj.get("enabled")
+    if not isinstance(enabled, bool):
+        alt_enabled = obj.get("is_image_scanning_enabled")
+        enabled = alt_enabled if isinstance(alt_enabled, bool) else None
+    raw_scans = obj.get("scans") if isinstance(obj.get("scans"), list) else (
+        obj.get("images") if isinstance(obj.get("images"), list) else []
+    )
+    scans = [_scan_item_summary(entry) for entry in raw_scans]
+    counts = _severity_counts(
+        obj.get("summary")
+        if isinstance(obj.get("summary"), dict)
+        else (obj.get("counts") if isinstance(obj.get("counts"), dict) else obj)
+    )
+    return {
+        "envelope_format": envelope_format,
+        "total_count": _header_total_count(headers),
+        "has_more": False,
+        "enabled": enabled,
+        "scanner": safe_text(obj.get("scanner")) or safe_text(obj.get("tool")),
+        "status": safe_text(obj.get("status")),
+        "schedule": (
+            safe_text(obj.get("schedule"))
+            or safe_text(obj.get("cron"))
+            or safe_text(obj.get("frequency"))
+        ),
+        "last_scan_at": safe_text(obj.get("last_scan_at")) or safe_text(obj.get("updated_at")),
+        "counts": counts,
+        "scans": scans,
+    }
+
+
+def dns_summary(item):
+    # Whitelist DNS zone/record metadata only; never emit API tokens or provider secrets.
+    if not isinstance(item, dict):
+        raise CoolifyError("Unexpected DNS response.")
+    item_id = _safe_id(item.get("uuid")) or _safe_id(item.get("id"))
+    name = (
+        safe_text(item.get("name"))
+        or safe_text(item.get("zone"))
+        or safe_text(item.get("domain"))
+        or safe_text(item.get("fqdn"))
+    )
+    if not any((item_id, name)):
+        raise CoolifyError("Unexpected DNS response; zone or record identifier is missing.")
+    ttl = item.get("ttl")
+    return {
+        "id": item_id,
+        "name": name,
+        "type": safe_text(item.get("type")) or safe_text(item.get("record_type")),
+        "provider": safe_text(item.get("provider")),
+        "status": safe_text(item.get("status")),
+        "target": safe_text(item.get("target")) or safe_text(item.get("content")),
+        "proxied": item.get("proxied") if isinstance(item.get("proxied"), bool) else None,
+        "ttl": ttl if isinstance(ttl, int) and not isinstance(ttl, bool) else None,
+    }
 
 
 def scrub_token(value, token):
