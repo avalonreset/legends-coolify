@@ -200,6 +200,23 @@ class Boundaries(unittest.TestCase):
             with patch("legends_coolify.cli.resources_status", return_value=AVAILABLE):
                 self.assertFalse(run(args("doctor"))["live_access_verified"])
 
+    def test_f08_doctor_offline_flag_alias_and_mutual_exclusion(self):
+        out = StringIO()
+        with patch("legends_coolify.cli.Client", side_effect=AssertionError("network")):
+            with patch("legends_coolify.cli.resources_status", return_value=AVAILABLE):
+                with redirect_stdout(out):
+                    code = main(["doctor", "--offline"])
+        self.assertEqual(code, 0)
+        payload = json.loads(out.getvalue())
+        self.assertEqual(payload["status"], "pass")
+        self.assertEqual(payload["mode"], "offline")
+        self.assertFalse(payload["live_access_verified"])
+
+        with redirect_stderr(StringIO()):
+            with self.assertRaises(SystemExit) as caught:
+                main(["doctor", "--offline", "--live"])
+        self.assertEqual(caught.exception.code, 2)
+
     def test_cli_scrubs_reflected_token(self):
         output = StringIO()
         with patch.dict(os.environ, {"COOLIFY_API_TOKEN": "secret-sentinel"}), patch("legends_coolify.cli.run", return_value={"status": "pass", "name": "secret-sentinel"}), redirect_stdout(output):

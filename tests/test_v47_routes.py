@@ -174,6 +174,83 @@ class ForwardCompatCollectionParser(unittest.TestCase):
         self.assertIsNone(bad_hdr["total_count"])
         self.assertFalse(bad_hdr["has_more"])
 
+    def test_f01_pagination_final_and_past_end_pages_wrapped_findings(self):
+        page1 = extract_collection(
+            {"findings": [{"id": "f1"}], "pagination": {"page": 1, "per_page": 1, "total": 2}},
+            page=1,
+            per_page=1,
+        )
+        self.assertTrue(page1["has_more"])
+
+        page2 = extract_collection(
+            {"findings": [{"id": "f2"}], "pagination": {"page": 2, "per_page": 1, "total": 2}},
+            page=2,
+            per_page=1,
+        )
+        self.assertEqual(page2["total_count"], 2)
+        self.assertFalse(page2["has_more"])
+
+        page3 = extract_collection(
+            {"findings": [], "pagination": {"page": 3, "per_page": 1, "total": 2}},
+            page=3,
+            per_page=1,
+        )
+        self.assertEqual(page3["total_count"], 2)
+        self.assertFalse(page3["has_more"])
+
+        # Empty items must always force has_more=False even with links.next.
+        empty_next = extract_collection(
+            {"findings": [], "links": {"next": "https://example.org/api/v1/vulnerabilities?page=4"}}
+        )
+        self.assertFalse(empty_next["has_more"])
+
+    def test_f01_pagination_final_and_past_end_pages_x_total_count(self):
+        # Plain array (v4.8.0-rc.1 global route)
+        last_arr = extract_collection(
+            [{"id": i} for i in range(5)],
+            headers={"X-Total-Count": "25"},
+            page=2,
+            per_page=20,
+        )
+        self.assertEqual(last_arr["total_count"], 25)
+        self.assertFalse(last_arr["has_more"])
+
+        past_arr = extract_collection(
+            [],
+            headers={"X-Total-Count": "25"},
+            page=3,
+            per_page=20,
+        )
+        self.assertEqual(past_arr["total_count"], 25)
+        self.assertFalse(past_arr["has_more"])
+
+        # Default per_page=50 when page > 1 and per_page omitted
+        default_per_page = extract_collection(
+            [{"id": i} for i in range(10)],
+            headers={"X-Total-Count": "60"},
+            page=2,
+        )
+        self.assertFalse(default_per_page["has_more"])
+
+        # wrapped:findings + X-Total-Count (v4.8.0-rc.1 scoped route)
+        last_wrapped = extract_collection(
+            {"findings": [{"id": i} for i in range(5)]},
+            headers={"X-Total-Count": "25"},
+            page=2,
+            per_page=20,
+        )
+        self.assertEqual(last_wrapped["envelope_format"], "wrapped:findings")
+        self.assertEqual(last_wrapped["pagination_source"], "X-Total-Count")
+        self.assertFalse(last_wrapped["has_more"])
+
+        past_wrapped = extract_collection(
+            {"findings": []},
+            headers={"X-Total-Count": "25"},
+            page=3,
+            per_page=20,
+        )
+        self.assertFalse(past_wrapped["has_more"])
+
     def test_invalid_shapes_fail_closed(self):
         for bad in (
             None,
@@ -443,6 +520,85 @@ class VulnerabilitiesCommand(unittest.TestCase):
         with self.assertRaises(CoolifyError):
             vulnerability_summary({"severity": "HIGH"})
 
+    def test_f01_cli_passes_page_and_per_page_to_extract_collection(self):
+        fake = FakeMetaClient(
+            {
+                "/applications/app-1/vulnerabilities": {
+                    "findings": [{"id": "f21", "display_id": "CVE-2026-0021"}] * 5,
+                }
+            },
+            headers={"/applications/app-1/vulnerabilities": {"X-Total-Count": "25"}},
+        )
+        report = run(ns("vulnerabilities", application="app-1", page=2, per_page=20), fake)
+        self.assertEqual(report["total_count"], 25)
+        self.assertEqual(report["returned_count"], 5)
+        self.assertFalse(report["has_more"])
+
+    def test_f02_upstream_finding_schema_and_fallbacks(self):
+        upstream_finding = {
+            "id": "GHSA-xxxx-yyyy-zzzz",
+            "display_id": "CVE-2026-12345",
+            "aliases": ["CVE-2026-12345", "GHSA-xxxx-yyyy-zzzz"],
+            "title": "Out-of-bounds read in libssl",
+            "severity": "Critical",
+            "package": "libssl3",
+            "version": "3.0.11-1~deb12u2",
+            "package_type": "deb",
+            "fixed_in": "3.0.15-1~deb12u1",
+            "state": "fixed",
+            "ignore": False,
+            "kev": True,
+            "epss": 0.91,
+            "risk": 9.5,
+            "cvss_score": 9.8,
+            "advisory_url": "https://nvd.nist.gov/vuln/detail/CVE-2026-12345",
+            "image_ref": "ghcr.io/example/app:sha-abc123",
+            "owner_uuid": "app-owner-1",
+            "raw_scanner_env": "secret-sentinel",
+        }
+        parsed = vulnerability_summary(upstream_finding)
+        self.assertEqual(parsed["id"], "GHSA-xxxx-yyyy-zzzz")
+        self.assertEqual(parsed["cve"], "CVE-2026-12345")
+        self.assertEqual(parsed["severity"], "Critical")
+        self.assertEqual(parsed["package"], "libssl3")
+        self.assertEqual(parsed["installed_version"], "3.0.11-1~deb12u2")
+        self.assertEqual(parsed["fixed_version"], "3.0.15-1~deb12u1")
+        self.assertEqual(parsed["status"], "fixed")
+        self.assertEqual(parsed["image"], "ghcr.io/example/app:sha-abc123")
+        self.assertEqual(parsed["resource_uuid"], "app-owner-1")
+        self.assertTrue(parsed["kev"])
+        self.assertEqual(parsed["cvss_score"], 9.8)
+        self.assertEqual(parsed["package_type"], "deb")
+        self.assertEqual(parsed["title"], "Out-of-bounds read in libssl")
+        self.assertEqual(parsed["advisory_url"], "https://nvd.nist.gov/vuln/detail/CVE-2026-12345")
+        self.assertNotIn("secret-sentinel", json.dumps(parsed))
+
+        camel = vulnerability_summary(
+            {
+                "id": "adv-2",
+                "displayId": "CVE-2026-22222",
+                "package": "curl",
+                "version": "8.4.0",
+                "fixedIn": "8.5.0",
+                "fixState": "not-fixed",
+                "kev": False,
+                "cvssScore": 7.5,
+            }
+        )
+        self.assertEqual(camel["cve"], "CVE-2026-22222")
+        self.assertEqual(camel["fixed_version"], "8.5.0")
+        self.assertEqual(camel["status"], "not-fixed")
+        self.assertFalse(camel["kev"])
+        self.assertEqual(camel["cvss_score"], 7.5)
+
+        via_aliases = vulnerability_summary(
+            {"id": "GHSA-9999", "aliases": ["GHSA-9999", "CVE-2026-33333"], "package": "zlib"}
+        )
+        self.assertEqual(via_aliases["cve"], "CVE-2026-33333")
+
+        via_id = vulnerability_summary({"id": "CVE-2026-44444", "package": "expat"})
+        self.assertEqual(via_id["cve"], "CVE-2026-44444")
+
     def test_cli_mutually_exclusive_and_bounds(self):
         for argv in (
             ["vulnerabilities", "--application", "a", "--database", "b"],
@@ -545,6 +701,21 @@ class ImageScanningCommand(unittest.TestCase):
         self.assertEqual(live_enabled["scanner_built_at"], "2026-12-01T08:00:00Z")
         self.assertEqual(live_enabled["scanner_disk_used_bytes"], 524288000)
         self.assertNotIn("secret-sentinel", json.dumps(live_enabled))
+
+    def test_f07_image_rescan_days_whitelisted(self):
+        v48 = image_scanning_summary(
+            {
+                "is_image_scan_enabled": True,
+                "image_rescan_days": 7,
+                "scanner_state": "ready",
+                "secret_token": "secret-sentinel",
+            }
+        )
+        self.assertEqual(v48["image_rescan_days"], 7)
+        self.assertNotIn("secret-sentinel", json.dumps(v48))
+
+        disabled_rescan = image_scanning_summary({"image_rescan_days": 0})
+        self.assertEqual(disabled_rescan["image_rescan_days"], 0)
 
     def test_unexpected_image_scanning_shape_fails(self):
         for bad in ({}, {"message": "not found"}, None, "ok", {"data": "bad"}):
@@ -695,6 +866,110 @@ class DnsCommand(unittest.TestCase):
         with self.assertRaises(CoolifyError):
             dns_summary({"status": "active"})
 
+    def test_f03_upstream_dns_zones_and_resource_status_schemas(self):
+        fake = FakeMetaClient(
+            {
+                "/dns/zones": [
+                    {
+                        "zone": "example.com",
+                        "account_name": "Acme Cloud",
+                        "integration_token_uuid": "tok-uuid-1",
+                        "integration_token_name": "Prod Cloudflare",
+                        "managed_records_count": 3,
+                        "api_token": "secret-sentinel",
+                    },
+                    {
+                        "zone": "staging.example.com",
+                        "account_name": None,
+                        "integration_token_uuid": "tok-uuid-2",
+                        "integration_token_name": "Staging Cloudflare",
+                        "managed_records_count": 0,
+                    },
+                ],
+                "/applications/app-cf/dns": {
+                    "default_address": "198.51.100.42",
+                    "public_addresses": ["198.51.100.42"],
+                    "hostnames": [
+                        {
+                            "hostname": "app.example.com",
+                            "providers": [
+                                {
+                                    "integration_token_uuid": "tok-uuid-1",
+                                    "integration_token_name": "Prod Cloudflare",
+                                    "zone": "example.com",
+                                    "automatic_dns": True,
+                                    "proxied_dns": False,
+                                    "secret_token": "secret-sentinel",
+                                }
+                            ],
+                            "records": [
+                                {
+                                    "uuid": "rec-uuid-1",
+                                    "hostname": "app.example.com",
+                                    "type": "A",
+                                    "address": "198.51.100.42",
+                                    "owned": True,
+                                    "integration_token_uuid": "tok-uuid-1",
+                                    "api_key": "secret-sentinel",
+                                }
+                            ],
+                        }
+                    ],
+                },
+            }
+        )
+        zones_report = run(ns("dns"), fake)
+        self.assertEqual(zones_report["envelope_format"], "array")
+        z0, z1 = zones_report["dns"]
+        self.assertEqual(z0["name"], "example.com")
+        self.assertEqual(z0["account_name"], "Acme Cloud")
+        self.assertEqual(z0["integration_token_uuid"], "tok-uuid-1")
+        self.assertEqual(z0["integration_token_name"], "Prod Cloudflare")
+        self.assertEqual(z0["managed_records_count"], 3)
+        self.assertIn("account_name", z1)
+        self.assertIsNone(z1["account_name"])
+        self.assertEqual(z1["managed_records_count"], 0)
+        self.assertNotIn("secret-sentinel", json.dumps(zones_report))
+
+        app_report = run(ns("dns", application="app-cf"), fake)
+        host = app_report["dns"][0]
+        self.assertEqual(host["name"], "app.example.com")
+        self.assertEqual(
+            host["providers"],
+            [
+                {
+                    "zone": "example.com",
+                    "integration_token_uuid": "tok-uuid-1",
+                    "integration_token_name": "Prod Cloudflare",
+                    "automatic_dns": True,
+                    "proxied_dns": False,
+                }
+            ],
+        )
+        rec = host["records"][0]
+        self.assertEqual(rec["id"], "rec-uuid-1")
+        self.assertEqual(rec["name"], "app.example.com")
+        self.assertEqual(rec["type"], "A")
+        self.assertEqual(rec["target"], "198.51.100.42")
+        self.assertTrue(rec["owned"])
+        self.assertEqual(rec["integration_token_uuid"], "tok-uuid-1")
+        self.assertNotIn("secret-sentinel", json.dumps(app_report))
+
+        # Direct dns_summary with address and owned
+        direct = dns_summary(
+            {
+                "uuid": "rec-2",
+                "hostname": "direct.example.com",
+                "type": "A",
+                "address": "203.0.113.5",
+                "owned": False,
+                "integration_token_uuid": "tok-uuid-9",
+            }
+        )
+        self.assertEqual(direct["target"], "203.0.113.5")
+        self.assertFalse(direct["owned"])
+        self.assertEqual(direct["integration_token_uuid"], "tok-uuid-9")
+
     def test_cli_dns_targets_mutually_exclusive(self):
         with redirect_stderr(StringIO()):
             with self.assertRaises(SystemExit) as caught:
@@ -759,8 +1034,14 @@ class RoutesCatalogAndPackIntegrity(unittest.TestCase):
             "vulnerabilities --service <uuid>",
         ):
             self.assertIn("wrapped:findings", by_cmd[scoped_vuln]["response_formats"])
+            self.assertIn("wrapped:findings+X-Total-Count", by_cmd[scoped_vuln]["response_formats"])
         for scoped_dns in ("dns --application <uuid>", "dns --service <uuid>"):
             self.assertIn("wrapped:hostnames", by_cmd[scoped_dns]["response_formats"])
+        self.assertEqual(by_cmd["dns"]["required_role"], "admin_or_owner")
+        self.assertIn("admin or owner", by_cmd["dns"]["description"])
+        self.assertEqual(by_cmd["image-scanning --uuid <server-uuid>"]["required_role"], "admin_or_owner")
+        self.assertIn("admin or owner", by_cmd["image-scanning --uuid <server-uuid>"]["description"])
+        self.assertIn("image_rescan_days", by_cmd["image-scanning --uuid <server-uuid>"]["description"])
 
     def test_knowledge_pack_checkout_resolves_and_matches_version(self):
         found = resources.resolve()

@@ -164,7 +164,7 @@ class Resolve(unittest.TestCase):
         self.assertIn("schema", found["note"])
 
     def test_manifest_invalid(self):
-        for manifest in ("not json", "[1, 2]"):
+        for manifest in ("not json", "[1, 2]", "[" * 2000 + "]" * 2000):
             with tempfile.TemporaryDirectory() as folder:
                 root = write_pack(Path(folder) / "data", manifest_override=manifest)
                 with patch.object(resources, "_package_root", return_value=root):

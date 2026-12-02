@@ -1,4 +1,6 @@
-* text=auto
+* text=auto eol=lf
+*.png binary
+*.webp binary
 # Manifest hashes identify exact Markdown bytes on every platform.
 knowledge/** text eol=lf
 skills/** text eol=lf

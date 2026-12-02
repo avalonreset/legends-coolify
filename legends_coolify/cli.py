@@ -242,6 +242,8 @@ def run(args, client=None):
         col = extract_collection(
             payload,
             headers=headers,
+            page=getattr(args, "page", None),
+            per_page=getattr(args, "per_page", None),
             wrapper_keys=("data", "resources", "vulnerabilities", "findings", "items"),
         )
         items = [vulnerability_summary(entry) for entry in col["items"]]
@@ -442,7 +444,9 @@ def main(argv=None):
             cmd.add_argument("--allow-private-host", action="store_true",
                              help="Allow private RFC1918, ULA, or Tailscale Coolify origins (loopback and link-local remain blocked).")
         if command == "doctor":
-            cmd.add_argument("--live", action="store_true", help="Verify instance health and authenticated application listing.")
+            mode = cmd.add_mutually_exclusive_group()
+            mode.add_argument("--offline", action="store_true", help="Verify local runtime and knowledge pack without network access (default).")
+            mode.add_argument("--live", action="store_true", help="Verify instance health and authenticated application listing.")
         if command in ("env", "backups", "plan"):
             cmd.add_argument("--uuid", required=True)
         if command == "image-scanning":

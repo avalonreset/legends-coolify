@@ -232,7 +232,7 @@
         "wrapped:data",
         "array+X-Total-Count"
       ],
-      "pagination_notes": "Coolify v4.7.x returns the full team-visible resources summary array (with nested security status and counts) and ignores page/per_page on global /vulnerabilities, while scoped endpoints paginate findings. Coolify v4.8.0-rc.1 switches to plain arrays with X-Total-Count.",
+      "pagination_notes": "Coolify v4.7.x returns the full team-visible resources summary array (with nested security status and counts) and ignores page/per_page on global /vulnerabilities, while scoped endpoints paginate wrapped:findings. Coolify v4.8.0-rc.1 switches global /vulnerabilities to a plain array with X-Total-Count and keeps wrapped:findings with X-Total-Count on scoped routes.",
       "description": "Team-visible vulnerability scan summaries; parses both v4.7.x wrapped resources envelopes (with nested security metadata) and v4.8.0-rc.1 plain arrays with X-Total-Count."
     },
     {
@@ -251,11 +251,12 @@
       ],
       "response_formats": [
         "wrapped:findings",
+        "wrapped:findings+X-Total-Count",
         "wrapped:data",
         "wrapped:resources",
         "array+X-Total-Count"
       ],
-      "description": "Application-scoped vulnerability findings and scan metadata (paginates findings in v4.7.x with off_reason, security, images count, and pagination; plain arrays with X-Total-Count in v4.8.0-rc.1)."
+      "description": "Application-scoped vulnerability findings and scan metadata (paginates wrapped:findings in v4.7.x with off_reason, security, images count, and pagination; wrapped:findings+X-Total-Count in v4.8.0-rc.1)."
     },
     {
       "command": "vulnerabilities --database <uuid>",
@@ -273,11 +274,12 @@
       ],
       "response_formats": [
         "wrapped:findings",
+        "wrapped:findings+X-Total-Count",
         "wrapped:data",
         "wrapped:resources",
         "array+X-Total-Count"
       ],
-      "description": "Database-scoped vulnerability findings and scan metadata (paginates findings in v4.7.x with off_reason, security, images count, and pagination; plain arrays with X-Total-Count in v4.8.0-rc.1)."
+      "description": "Database-scoped vulnerability findings and scan metadata (paginates wrapped:findings in v4.7.x with off_reason, security, images count, and pagination; wrapped:findings+X-Total-Count in v4.8.0-rc.1)."
     },
     {
       "command": "vulnerabilities --service <uuid>",
@@ -295,11 +297,12 @@
       ],
       "response_formats": [
         "wrapped:findings",
+        "wrapped:findings+X-Total-Count",
         "wrapped:data",
         "wrapped:resources",
         "array+X-Total-Count"
       ],
-      "description": "Service-scoped vulnerability findings and scan metadata (paginates findings in v4.7.x with off_reason, security, images count, and pagination; plain arrays with X-Total-Count in v4.8.0-rc.1)."
+      "description": "Service-scoped vulnerability findings and scan metadata (paginates wrapped:findings in v4.7.x with off_reason, security, images count, and pagination; wrapped:findings+X-Total-Count in v4.8.0-rc.1)."
     },
     {
       "command": "image-scanning --uuid <server-uuid>",
@@ -315,7 +318,8 @@
         "wrapped:data",
         "array+X-Total-Count"
       ],
-      "description": "Read-only server Syft+Grype image-scanning configuration (is_image_scan_enabled, scanner_state, memory/CPU/timeout limits) and scan metadata (--server alias also accepted)."
+      "required_role": "admin_or_owner",
+      "description": "Read-only server Syft+Grype image-scanning configuration (is_image_scan_enabled, scanner_state, image_rescan_days, memory/CPU/timeout limits) and scan metadata (--server alias also accepted). Requires api.ability:read plus team admin or owner role (member-owned read tokens receive HTTP 403)."
     },
     {
       "command": "dns",
@@ -332,8 +336,9 @@
         "wrapped:resources",
         "array+X-Total-Count"
       ],
+      "required_role": "admin_or_owner",
       "single_writer_boundary": "Coolify /dns/zones is read-only here; legends-cloudflare owns Cloudflare DNS writes.",
-      "description": "Read-only Coolify DNS zones inspection."
+      "description": "Read-only Coolify DNS zones inspection (zone, account_name, integration_token_uuid, integration_token_name, managed_records_count). Requires api.ability:read plus team admin or owner role (member-owned read tokens receive HTTP 403)."
     },
     {
       "command": "dns --application <uuid>",

@@ -13,7 +13,7 @@ import os
 import struct
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError
 
 from legends_coolify.cli import main, run
@@ -72,6 +72,32 @@ class TransportEdges(unittest.TestCase):
             with self.assertRaises(CoolifyError) as caught:
                 client.get("/applications")
             self.assertNotIn("secret", str(caught.exception))
+
+    def test_f05_deeply_nested_json_raises_coolify_error_no_traceback(self):
+        nested = b"[" * 2000 + b"]" * 2000
+        client = Client("https://example.org", "test-token")
+        with patch.object(client._opener, "open") as network:
+            network.return_value.__enter__.return_value.read.return_value = nested
+            with self.assertRaises(CoolifyError):
+                client.get("/applications")
+            # /health falls back to text on ValueError/RecursionError rather than crashing.
+            health = client.get("/health")
+            self.assertIsInstance(health, str)
+
+        err_buf = StringIO()
+        fake_opener = MagicMock()
+        fake_opener.open.return_value.__enter__.return_value.read.return_value = nested
+        fake_opener.open.return_value.__enter__.return_value.headers = {}
+        with patch.dict(
+            os.environ,
+            {"COOLIFY_BASE_URL": "https://example.org", "COOLIFY_API_TOKEN": "test-token"},
+        ), patch("legends_coolify.client.build_opener", return_value=fake_opener):
+            with redirect_stderr(err_buf):
+                code = main(["env", "--uuid", "demo-app"])
+        self.assertEqual(code, 1)
+        self.assertNotIn("Traceback", err_buf.getvalue())
+        parsed_err = json.loads(err_buf.getvalue())
+        self.assertEqual(parsed_err["status"], "error")
 
     def test_http_error_code_reported_body_omitted(self):
         client = Client("https://example.org", "test-token")
@@ -236,6 +262,48 @@ class OutputSafety(unittest.TestCase):
             infos = resolve_and_validate_host("coolify.example.com", 443, allow_private_host=True)
             self.assertEqual(infos[0][4][0], "10.10.0.5")
         self.assertEqual(str(validate_target_ip("93.184.216.34", allow_private_host=False)), "93.184.216.34")
+
+    def test_f04_ssrf_ipv6_transition_and_broadcast_guards(self):
+        from legends_coolify.client import validate_target_ip
+
+        # 6to4, Teredo, NAT64 embedding loopback/link-local, and limited broadcast are always blocked.
+        always_blocked = (
+            "2002:7f00:0001::1",                       # 6to4 -> 127.0.0.1
+            "2002:a9fe:a9fe::1",                       # 6to4 -> 169.254.169.254
+            "2001:0000:4136:e378:8000:63bf:80ff:fffe", # Teredo -> client 127.0.0.1
+            "2001:0000:a9fe:a9fe:8000:63bf:3fff:fdd2", # Teredo -> server 169.254.169.254
+            "64:ff9b::127.0.0.1",                      # NAT64 well-known -> 127.0.0.1
+            "64:ff9b::169.254.169.254",                # NAT64 well-known -> 169.254.169.254
+            "64:ff9b:1::127.0.0.1",                    # NAT64 local-use -> 127.0.0.1
+            "64:ff9b:1::169.254.169.254",              # NAT64 local-use -> 169.254.169.254
+            "255.255.255.255",                         # IPv4 limited broadcast
+            "::ffff:255.255.255.255",                  # IPv4-mapped broadcast
+        )
+        for ip_text in always_blocked:
+            with self.subTest(ip=ip_text):
+                with self.assertRaisesRegex(CoolifyError, "loopback|unspecified|broadcast|link-local"):
+                    validate_target_ip(ip_text, allow_private_host=False)
+                with self.assertRaisesRegex(CoolifyError, "loopback|unspecified|broadcast|link-local"):
+                    validate_target_ip(ip_text, allow_private_host=True)
+
+        # 6to4, NAT64 embedding RFC1918, and local-use NAT64 require allow_private_host=True.
+        for private_transition in (
+            "2002:0a00:0001::1",        # 6to4 -> 10.0.0.1
+            "2002:5db8:d822::1",        # 6to4 -> 93.184.216.34 (deprecated 2002::/16)
+            "64:ff9b::10.0.0.1",        # NAT64 -> 10.0.0.1
+            "64:ff9b:1::10.0.0.1",      # NAT64 local-use -> 10.0.0.1
+        ):
+            with self.subTest(ip=private_transition):
+                with self.assertRaisesRegex(CoolifyError, "allow-private-host|COOLIFY_ALLOW_PRIVATE_HOST"):
+                    validate_target_ip(private_transition, allow_private_host=False)
+
+    def test_f06_gitattributes_enforces_lf_and_binary_images(self):
+        raw = (ROOT / ".gitattributes").read_bytes()
+        self.assertNotIn(b"\r\n", raw)
+        lines = [line.strip() for line in raw.decode("utf-8").splitlines()]
+        self.assertIn("* text=auto eol=lf", lines)
+        self.assertIn("*.png binary", lines)
+        self.assertIn("*.webp binary", lines)
 
 
 def _clean_png_bytes():

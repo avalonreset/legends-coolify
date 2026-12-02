@@ -70,7 +70,7 @@ def _read_manifest(path):
         return None, "pack manifest exceeds the size limit"
     try:
         data = json.loads(raw.decode("utf-8"))
-    except (ValueError, UnicodeError):
+    except (ValueError, UnicodeError, RecursionError):
         return None, "pack manifest is not valid JSON"
     if not isinstance(data, dict):
         return None, "pack manifest must be a JSON object"

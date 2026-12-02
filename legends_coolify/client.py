@@ -19,6 +19,9 @@ from . import __version__
 
 _THIS_NET = ipaddress.ip_network("0.0.0.0/8")
 _CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
+_NAT64_LOCAL_NET = ipaddress.ip_network("64:ff9b:1::/48")
+_NAT64_NETS = (ipaddress.ip_network("64:ff9b::/96"), _NAT64_LOCAL_NET)
+_BROADCAST = ipaddress.ip_address("255.255.255.255")
 
 
 class CoolifyError(Exception):
@@ -44,32 +47,42 @@ def validate_target_ip(ip_text, *, allow_private_host=False):
     except ValueError as exc:
         raise CoolifyError("COOLIFY_BASE_URL resolved to an invalid IP address.") from exc
     candidates = [ip]
-    mapped = getattr(ip, "ipv4_mapped", None)
-    if mapped is not None:
-        candidates.append(mapped)
+    if ip.version == 6:
+        if ip.ipv4_mapped is not None:
+            candidates.append(ip.ipv4_mapped)
+        if ip.sixtofour is not None:
+            candidates.append(ip.sixtofour)
+        if ip.teredo is not None:
+            candidates.extend(ip.teredo)
+        if any(ip in net for net in _NAT64_NETS):
+            candidates.append(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
     for addr in candidates:
         if (
             addr.is_loopback
             or addr.is_unspecified
             or addr.is_link_local
             or addr.is_multicast
+            or addr == _BROADCAST
             or (addr.version == 4 and addr in _THIS_NET)
         ):
             raise CoolifyError(
                 "COOLIFY_BASE_URL cannot target loopback, unspecified, multicast, "
-                "or link-local metadata addresses."
+                "broadcast, or link-local metadata addresses."
             )
-        if not allow_private_host and (
-            addr.is_private
-            or addr.is_reserved
-            or not addr.is_global
-            or (addr.version == 4 and addr in _CGNAT_NET)
-        ):
-            raise CoolifyError(
-                "COOLIFY_BASE_URL resolves to a private or Tailscale address; "
-                "pass --allow-private-host or set COOLIFY_ALLOW_PRIVATE_HOST=1 "
-                "for private-LAN Coolify instances."
-            )
+    if not allow_private_host:
+        for addr in candidates:
+            if (
+                addr.is_private
+                or addr.is_reserved
+                or not addr.is_global
+                or (addr.version == 4 and addr in _CGNAT_NET)
+                or (addr.version == 6 and (addr.sixtofour is not None or addr in _NAT64_LOCAL_NET))
+            ):
+                raise CoolifyError(
+                    "COOLIFY_BASE_URL resolves to a private or Tailscale address; "
+                    "pass --allow-private-host or set COOLIFY_ALLOW_PRIVATE_HOST=1 "
+                    "for private-LAN Coolify instances."
+                )
     return ip
 
 
@@ -283,7 +296,7 @@ class Client:
                 if path in {"/health", "/version"}:
                     try:
                         return json.loads(text, object_pairs_hook=_reject_duplicate_keys), headers
-                    except ValueError:
+                    except (ValueError, RecursionError):
                         return text.strip(), headers
                 return json.loads(text, object_pairs_hook=_reject_duplicate_keys), headers
         except CoolifyError:
@@ -297,7 +310,7 @@ class Client:
                 429: "rate limited; wait for Retry-After, then retry with fewer requests",
             }.get(error.code, "check API access, team scope and permissions")
             raise CoolifyError("Coolify returned HTTP %d; %s. Response body omitted." % (error.code, hint)) from None
-        except (URLError, OSError, ValueError, UnicodeError):
+        except (URLError, OSError, ValueError, UnicodeError, RecursionError):
             raise CoolifyError("Coolify request failed: verify network, TLS, instance URL and response format. Details omitted.") from None
 
     def get(self, path, params=None):
@@ -346,6 +359,10 @@ def _nonneg_int(value):
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
+def _pos_int(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else None
+
+
 def _nonneg_number(value):
     if isinstance(value, bool):
         return None
@@ -360,15 +377,27 @@ def extract_collection(
     value,
     *,
     headers=None,
+    page=None,
+    per_page=None,
     wrapper_keys=("data", "resources", "vulnerabilities", "findings", "zones", "records", "hostnames", "items"),
 ):
     """Parse both v4.7.x wrapped envelopes and v4.8.0-rc.1 plain arrays with X-Total-Count."""
     header_total = _header_total_count(headers)
+    caller_page = _pos_int(page)
+    caller_per_page = _pos_int(per_page)
     if isinstance(value, list):
         if any(not isinstance(item, dict) for item in value):
             raise CoolifyError("Unexpected list response; refusing to report malformed entries.")
         total = header_total
-        has_more = total is not None and len(value) < total
+        if not value:
+            has_more = False
+        elif total is not None:
+            eff_page = caller_page if caller_page is not None else 1
+            eff_per_page = caller_per_page if caller_per_page is not None else (50 if eff_page > 1 else None)
+            seen = (eff_page - 1) * eff_per_page + len(value) if eff_per_page is not None else len(value)
+            has_more = seen < total
+        else:
+            has_more = False
         return {
             "items": value,
             "total_count": total,
@@ -411,10 +440,42 @@ def extract_collection(
         else:
             total = None
             pagination_source = None
-        has_more = False
-        if total is not None and len(items) < total:
-            has_more = True
+        if not items:
+            has_more = False
+        elif total is not None:
+            eff_page = None
+            for candidate in (
+                pagination.get("page"),
+                pagination.get("current_page"),
+                meta.get("current_page"),
+                meta.get("page"),
+                value.get("current_page"),
+                value.get("page"),
+                caller_page,
+            ):
+                parsed = _pos_int(candidate)
+                if parsed is not None:
+                    eff_page = parsed
+                    break
+            if eff_page is None:
+                eff_page = 1
+            eff_per_page = None
+            for candidate in (
+                pagination.get("per_page"),
+                meta.get("per_page"),
+                value.get("per_page"),
+                caller_per_page,
+            ):
+                parsed = _pos_int(candidate)
+                if parsed is not None:
+                    eff_per_page = parsed
+                    break
+            if eff_per_page is None and eff_page > 1:
+                eff_per_page = 50
+            seen = (eff_page - 1) * eff_per_page + len(items) if eff_per_page is not None else len(items)
+            has_more = seen < total
         else:
+            has_more = False
             for container in (value, meta, pagination):
                 cur = _nonneg_int(container.get("current_page") if "current_page" in container else container.get("page"))
                 last = _nonneg_int(container.get("last_page") if "last_page" in container else container.get("total_pages"))
@@ -614,6 +675,15 @@ def vulnerability_envelope_meta(payload):
     return meta
 
 
+def _first_cve_alias(aliases):
+    if not isinstance(aliases, list):
+        return None
+    for entry in aliases:
+        if isinstance(entry, str) and entry.upper().startswith("CVE-"):
+            return entry
+    return None
+
+
 def vulnerability_summary(item):
     # Whitelist only; never emit secrets, env values, tokens, or raw scanner logs.
     if not isinstance(item, dict):
@@ -622,15 +692,19 @@ def vulnerability_summary(item):
     item_id = _safe_id(item.get("uuid")) or _safe_id(item.get("id"))
     cve = (
         safe_text(item.get("cve"))
+        or safe_text(item.get("display_id"))
+        or safe_text(item.get("displayId"))
         or safe_text(item.get("vulnerability_id"))
         or safe_text(item.get("advisory_id"))
-    )
+        or _first_cve_alias(item.get("aliases"))
+        or (item_id if isinstance(item_id, str) and item_id.upper().startswith("CVE-") else None)
+    ) or None
     package = (
         safe_text(item.get("package"))
         or safe_text(item.get("package_name"))
         or safe_text(item.get("pkg_name"))
     )
-    resource_uuid = safe_text(item.get("resource_uuid"))
+    resource_uuid = safe_text(item.get("resource_uuid")) or safe_text(item.get("owner_uuid"))
     if resource_uuid is None and any(
         k in item
         for k in (
@@ -645,7 +719,7 @@ def vulnerability_summary(item):
     ):
         resource_uuid = safe_text(item.get("uuid"))
     resource_name = safe_text(item.get("resource_name")) or safe_text(item.get("name"))
-    image = safe_text(item.get("image"))
+    image = safe_text(item.get("image")) or safe_text(item.get("image_ref"))
     if not any((item_id, cve, package, resource_uuid, resource_name, image)):
         raise CoolifyError("Unexpected vulnerability response; item identifier is missing.")
     counts = (
@@ -653,7 +727,12 @@ def vulnerability_summary(item):
         or _severity_counts(sec)
         or _severity_counts(item)
     )
-    status = safe_text(item.get("status")) or (safe_text(sec.get("status")) if sec else None)
+    status = (
+        safe_text(item.get("status"))
+        or safe_text(item.get("state"))
+        or safe_text(item.get("fixState"))
+        or (safe_text(sec.get("status")) if sec else None)
+    )
     scanned_at = (
         safe_text(item.get("scanned_at"))
         or safe_text(item.get("last_scan_at"))
@@ -665,8 +744,12 @@ def vulnerability_summary(item):
         "cve": cve,
         "severity": safe_text(item.get("severity")),
         "package": package,
-        "installed_version": safe_text(item.get("installed_version")),
-        "fixed_version": safe_text(item.get("fixed_version")),
+        "installed_version": safe_text(item.get("installed_version")) or safe_text(item.get("version")),
+        "fixed_version": (
+            safe_text(item.get("fixed_version"))
+            or safe_text(item.get("fixed_in"))
+            or safe_text(item.get("fixedIn"))
+        ),
         "status": status,
         "resource_uuid": resource_uuid,
         "resource_name": resource_name,
@@ -674,6 +757,17 @@ def vulnerability_summary(item):
         "image": image,
         "scanned_at": scanned_at,
     }
+    if isinstance(item.get("kev"), bool):
+        result["kev"] = item["kev"]
+    cvss = _nonneg_number(item.get("cvss_score"))
+    if cvss is None:
+        cvss = _nonneg_number(item.get("cvssScore"))
+    if cvss is not None:
+        result["cvss_score"] = cvss
+    for key in ("package_type", "title", "advisory_url"):
+        text = safe_text(item.get(key))
+        if text is not None:
+            result[key] = text
     if counts is not None:
         result["counts"] = counts
     if sec is not None:
@@ -722,6 +816,7 @@ _SCAN_CONFIG_KEYS = {
     "image_scan_syft_timeout",
     "image_scan_grype_timeout",
     "image_scan_cpus",
+    "image_rescan_days",
     "scanner_state",
     "scanner_failed_step",
     "scanner_built_at",
@@ -836,6 +931,7 @@ def image_scanning_summary(value, *, headers=None):
         "image_scan_memory_mb",
         "image_scan_syft_timeout",
         "image_scan_grype_timeout",
+        "image_rescan_days",
         "scanner_disk_used_bytes",
     ):
         if key in obj:
@@ -856,10 +952,22 @@ def _dns_provider_summary(entry):
         entry_id = _safe_id(entry.get("uuid")) or _safe_id(entry.get("id"))
         if entry_id is not None:
             out["id"] = entry_id
-        for key in ("name", "provider", "type", "status", "zone"):
+        for key in (
+            "name",
+            "provider",
+            "type",
+            "status",
+            "zone",
+            "integration_token_uuid",
+            "integration_token_name",
+        ):
             text = safe_text(entry.get(key))
             if text is not None:
                 out[key] = text
+        for key in ("automatic_dns", "proxied_dns"):
+            val = entry.get(key)
+            if isinstance(val, bool):
+                out[key] = val
         return out or None
     return None
 
@@ -868,7 +976,7 @@ def _dns_record_summary(entry):
     if not isinstance(entry, dict):
         return None
     ttl = entry.get("ttl")
-    return {
+    out = {
         "id": _safe_id(entry.get("uuid")) or _safe_id(entry.get("id")),
         "name": (
             safe_text(entry.get("name"))
@@ -880,10 +988,20 @@ def _dns_record_summary(entry):
         "type": safe_text(entry.get("type")) or safe_text(entry.get("record_type")),
         "provider": safe_text(entry.get("provider")),
         "status": safe_text(entry.get("status")),
-        "target": safe_text(entry.get("target")) or safe_text(entry.get("content")),
+        "target": (
+            safe_text(entry.get("target"))
+            or safe_text(entry.get("address"))
+            or safe_text(entry.get("content"))
+        ),
         "proxied": entry.get("proxied") if isinstance(entry.get("proxied"), bool) else None,
         "ttl": ttl if isinstance(ttl, int) and not isinstance(ttl, bool) else None,
     }
+    if isinstance(entry.get("owned"), bool):
+        out["owned"] = entry["owned"]
+    tok_uuid = safe_text(entry.get("integration_token_uuid"))
+    if tok_uuid is not None:
+        out["integration_token_uuid"] = tok_uuid
+    return out
 
 
 def dns_envelope_meta(payload):
@@ -920,10 +1038,26 @@ def dns_summary(item):
         "type": safe_text(item.get("type")) or safe_text(item.get("record_type")),
         "provider": safe_text(item.get("provider")),
         "status": safe_text(item.get("status")),
-        "target": safe_text(item.get("target")) or safe_text(item.get("content")),
+        "target": (
+            safe_text(item.get("target"))
+            or safe_text(item.get("address"))
+            or safe_text(item.get("content"))
+        ),
         "proxied": item.get("proxied") if isinstance(item.get("proxied"), bool) else None,
         "ttl": ttl if isinstance(ttl, int) and not isinstance(ttl, bool) else None,
     }
+    if isinstance(item.get("owned"), bool):
+        out["owned"] = item["owned"]
+    if "account_name" in item:
+        out["account_name"] = safe_text(item.get("account_name"))
+    for key in ("integration_token_uuid", "integration_token_name"):
+        text = safe_text(item.get(key))
+        if text is not None:
+            out[key] = text
+    if "managed_records_count" in item:
+        count = _nonneg_int(item.get("managed_records_count"))
+        if count is not None:
+            out["managed_records_count"] = count
     if isinstance(item.get("providers"), list):
         providers = []
         for entry in item["providers"]:
