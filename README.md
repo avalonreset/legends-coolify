@@ -8,7 +8,9 @@
 [![mode](https://img.shields.io/badge/mode-read--only%20HTTPS%20%2B%20empire%20pack-000000?style=flat-square&labelColor=000000&color=ff0000)](knowledge/coolify/pack.json)
 [![license](https://img.shields.io/github/license/avalonreset/legends-coolify?label=license&style=flat-square&labelColor=000000&color=666666)](LICENSE)
 
-**Read-only Coolify v4 self-hosted PaaS governance CLI and source-cited runbook pack (`legends-coolify`) for coding agents: audit applications, databases, services, servers, and deployment queues over pinned HTTPS, verify Dockerfile/Compose environment keys and scopes with zero secret exposure, inspect backup schedules without mistaking cron configs for tested restores, and attach SHA-256 hash-locked Coolify operational runbooks to `legends-empire`.**
+**`legends-coolify` is a read-only CLI and source-cited runbook pack for self-hosted Coolify v4, built for coding agents.**
+
+It audits your applications, databases, services, servers and deployment queues over pinned HTTPS. It lists Dockerfile and Compose environment variable names and scopes without ever printing a secret value, and it reports backup schedules without treating a cron entry as a tested restore. The Coolify runbooks ship as a SHA-256 hash-locked pack you can attach to `legends-empire`.
 
 ![Agent Handoff](assets/cards/r1/slot-1-agent-handoff.svg)
 
@@ -20,13 +22,13 @@ Install or update legends-coolify via cto-legends (https://github.com/avalonrese
 
 ## Why `legends-coolify` exists
 
-Handing a raw coding agent your Coolify API token or SSH shell and asking it to run ad-hoc curl calls or dashboard clicks creates three immediate production hazards:
+Hand a coding agent your Coolify API token or an SSH shell, let it run its own curl calls and dashboard clicks, and three things go wrong in production:
 
-1. **Plaintext secret and build-log leaks into chat context:** Standard Coolify environment and deployment endpoints return raw secret values, database passwords, and verbose build logs alongside key names. One unguarded curl call dumps production secrets straight into your agent transcript.
-2. **Accidental mutations and redirect token leaks:** Without a fixed read-only route allowlist and pinned HTTPS transport, a mistyped HTTP method or unverified redirect can trigger an unreviewed deployment, restart a stateful Postgres container, or forward your Bearer token to an untrusted host.
-3. **False confidence on container state, backups, and partial API failures:** Raw agents often see a `running` container or an `enabled: true` backup cron toggle and declare production safe, or treat a `403` permission error on one resource group as an empty inventory.
+1. **Secrets and build logs leak into the chat.** Standard Coolify environment and deployment endpoints return raw secret values, database passwords, and verbose build logs alongside key names. One unguarded curl call puts production secrets in your agent transcript.
+2. **One wrong request changes production.** Without a fixed read-only route allowlist and pinned HTTPS transport, a mistyped HTTP method or an unverified redirect can trigger an unreviewed deployment, restart a stateful Postgres container, or forward your Bearer token to an untrusted host.
+3. **"Running" gets read as "safe".** Raw agents often see a `running` container or an `enabled: true` backup cron toggle and declare production safe, or treat a `403` permission error on one resource group as an empty inventory.
 
-`legends-coolify` wraps your self-hosted [Coolify](https://coolify.io/) control plane in a zero-dependency, strictly read-only Python 3.11+ CLI paired with a source-cited operational runbook library ([wiki/index.md](wiki/index.md) and `knowledge/coolify/pack.json`). Every secret value and build log is stripped locally before output, every response envelope is checked for completeness, and every deployment plan is generated as a reviewable preflight and rollback checklist while humans authorize live changes through Coolify's official CLI, API, or UI.
+`legends-coolify` puts a zero-dependency, strictly read-only Python 3.11+ CLI between your agent and your self-hosted [Coolify](https://coolify.io/) control plane, with a source-cited runbook library beside it ([wiki/index.md](wiki/index.md) and `knowledge/coolify/pack.json`). Secret values and build logs are stripped locally before output. A failed collection is reported as `partial` instead of being counted as zero resources. A deployment plan comes back as a preflight and rollback checklist marked `executed: false`, and a human makes the live change through Coolify's official CLI, API, or UI.
 
 ## Ask in plain english
 
@@ -192,9 +194,9 @@ MIT licensed. Documentation links to upstream sources; no Coolify source code is
 
 ## Start here
 
-Paste the [agent handoff block](#top) at the top of this page into your coding agent, let it wire the `cto-legends` router skill, and speak your task in plain English.
+Paste the [agent handoff block](#top) at the top of this page into your coding agent, let it wire the `cto-legends` router skill, and say "audit our Coolify apps and health". Every command it runs is read-only.
 
-Running a company and not a terminal? Founders and operators who want this way of working applied directly to their own business stack have one route: message Avalon Reset at [cto-legends.com/dm](https://cto-legends.com/dm) or start with a 48-hour diagnostic at [cto-legends.com/home#home-offer](https://cto-legends.com/home#home-offer). The desk is async, so the conversation starts the moment you write and nobody forces you onto a sales call.
+Running a business and not a terminal? Message Avalon Reset at [cto-legends.com/dm](https://cto-legends.com/dm) by text or voice note. It is free, and it goes straight to his desk. If you already know you want your own stack looked at, the $1,024 business intelligence plan is a written diagnosis with the evidence behind every call, plus a 10-15 minute recorded walkthrough of what to cut, fix and automate first, within 48 hours of getting your details. It is on [cto-legends.com/home#home-offer](https://cto-legends.com/home#home-offer).
 
 <p align="center"><a href="https://cto-legends.com/dm"><img src="assets/cards/r1/slot-7-message-avalon-reset.svg" width="100%" alt="Want this way of working applied to your own stack? Message Avalon Reset at cto-legends.com/dm"></a></p>
 
