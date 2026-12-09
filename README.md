@@ -194,7 +194,7 @@ MIT licensed. Documentation links to upstream sources; no Coolify source code is
 
 ## Start here
 
-Paste the [agent handoff block](#top) at the top of this page into your coding agent, let it wire the `cto-legends` router skill, and say "audit our Coolify apps and health". Every command it runs is read-only.
+Paste the [agent handoff block](#top) at the top of this page into your coding agent, let it wire the `cto-legends` router skill, and say "audit our Coolify apps and health". Every command it runs against Coolify is read-only. The one-time `cto-legends install legends-coolify --apply` step writes the module to your machine; nothing after that changes your Coolify instance.
 
 Running a business and not a terminal? Message Avalon Reset at [cto-legends.com/dm](https://cto-legends.com/dm) by text or voice note. It is free, and it goes straight to his desk. If you already know you want your own stack looked at, the $1,024 business intelligence plan is a written diagnosis with the evidence behind every call, plus a 10-15 minute recorded walkthrough of what to cut, fix and automate first, within 48 hours of getting your details. It is on [cto-legends.com/home#home-offer](https://cto-legends.com/home#home-offer).
 
