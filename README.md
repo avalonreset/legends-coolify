@@ -196,7 +196,7 @@ MIT licensed. Documentation links to upstream sources; no Coolify source code is
 
 Paste the [agent handoff block](#top) at the top of this page into your coding agent, let it wire the `cto-legends` router skill, and say "audit our Coolify apps and health". Every command it runs against Coolify is read-only. The one-time `cto-legends install legends-coolify --apply` step writes the module to your machine; nothing after that changes your Coolify instance.
 
-Running a business and not a terminal? Message Avalon Reset at [cto-legends.com/dm](https://cto-legends.com/dm) by text or voice note. It is free, and it goes straight to his desk. If you already know you want your own stack looked at, the $1,024 business intelligence plan is a written diagnosis with the evidence behind every call, plus a 10-15 minute recorded walkthrough of what to cut, fix and automate first, within 48 hours of getting your details. It is on [cto-legends.com/home#home-offer](https://cto-legends.com/home#home-offer).
+Running a business and not a terminal? Message Avalon Reset at [cto-legends.com/dm](https://cto-legends.com/dm) by text or voice note. It is free, and it goes straight to his desk. If you already know you want your own stack looked at, the $1,024 business intelligence plan is a written diagnosis with the evidence behind every call, plus a 10-15 minute recorded walkthrough of what to cut, fix and automate first, within 48 hours of getting your details. It is on [cto-legends.com/#home-offer](https://cto-legends.com/#home-offer).
 
 <p align="center"><a href="https://cto-legends.com/dm"><img src="assets/cards/r1/slot-7-message-avalon-reset.svg" width="100%" alt="Want this way of working applied to your own stack? Message Avalon Reset at cto-legends.com/dm"></a></p>
 
@@ -204,5 +204,5 @@ Running a business and not a terminal? Message Avalon Reset at [cto-legends.com/
 
 **Specification & benchmarks on cto-legends.com:**
 - **Module specification & architecture matrix:** [cto-legends.com/modules/legends-coolify](https://cto-legends.com/modules/legends-coolify)
-- **Related engineering dispatches:** [Hetzner vs DigitalOcean: The $850 Cloud Invoice Audit](https://cto-legends.com/blog?post=hetzner-vs-digitalocean) · [How Zapier Alternatives Bill a 500-Item Webhook Loop](https://cto-legends.com/blog?post=zapier-alternatives) · [How to Choose MCP vs CLI Tools Without Context Bloat](https://cto-legends.com/blog?post=mcp-vs-cli)
-- **Ecosystem hub:** [cto-legends.com/home](https://cto-legends.com/home)
+- **Related engineering dispatches:** [Hetzner vs DigitalOcean: The $850 Cloud Invoice Audit](https://cto-legends.com/blog/hetzner-vs-digitalocean) · [How Zapier Alternatives Bill a 500-Item Webhook Loop](https://cto-legends.com/blog/zapier-alternatives) · [How to Choose MCP vs CLI Tools Without Context Bloat](https://cto-legends.com/blog/mcp-vs-cli)
+- **Ecosystem hub:** [cto-legends.com](https://cto-legends.com/)
